@@ -36,7 +36,7 @@ async function load(force = false) {
       hunks = path ? (await orca.plugin.request('change.file', { root, path })).hunks : []
     }
   } catch (e) {
-    error = (e as Error).message
+    error = (e as Error).message || '알 수 없는 오류예요.'
   }
   draw(force)
 }
@@ -46,10 +46,10 @@ async function act(a: Act, close = true) {
   error = ''
   draw(true)
   try {
-    state = await orca.plugin.request('change.act', { ...a, root }, { timeoutMs: 120_000 })
+    state = await orca.plugin.request('change.act', JSON.parse(JSON.stringify({ ...a, root })), { timeoutMs: 120_000 })
     if (close) form = ask = null
   } catch (e) {
-    error = (e as Error).message
+    error = (e as Error).message || '알 수 없는 오류예요.'
   }
   busy = false
   await load(true)
@@ -199,7 +199,7 @@ async function share() {
     if (projects.length) ask = { kind: 'share', projects, pick: projects[0].projectId }
     else error = '이 저장소를 쓰는 Prober 프로젝트가 없어요. 콘솔에서 저장소를 먼저 연결해 주세요.'
   } catch (e) {
-    error = (e as Error).message
+    error = (e as Error).message || '알 수 없는 오류예요.'
   }
   busy = false
   draw(true)
@@ -207,7 +207,7 @@ async function share() {
 function askBar(v: View) {
   if (ask?.kind === 'share') {
     const q = ask
-    return el('div', { class: 'bar row', role: 'group', 'aria-label': '팀에 공유' }, el('span', { class: 'grow' }, `설명 ${v.counts.notes}개와 바뀐 코드 조각을 프로젝트 멤버가 볼 수 있어요. 이유 없는 코드 ${v.counts.missing}개도 「이유 없음」 으로 보여요.`),
+    return el('div', { class: 'bar row', role: 'group', 'aria-label': '팀에 공유' }, el('span', { class: 'grow' }, `설명 ${v.counts.notes}개와 바뀐 코드 조각을 프로젝트 멤버가 볼 수 있어요. 이유 없는 코드 ${v.counts.missing - v.counts.local}개도 「이유 없음」 으로 보여요.${v.counts.local ? ' git 에 추가하지 않은 파일은 설명을 쓴 것만 보내요.' : ''}`),
       q.projects.length > 1 ? el('span', { class: 'row' }, q.projects.map((p) => button(p.projectName, () => ((q.pick = p.projectId), draw(true)), '', { 'aria-pressed': p.projectId === q.pick, style: p.projectId === q.pick ? 'font-weight:700;border-color:currentColor' : '' }))) : el('b', null, q.projects[0].projectName),
       button('취소', cancel), button('공유', () => act({ do: 'share', project: q.projects.find((p) => p.projectId === q.pick)! }), 'main'))
   }
@@ -237,7 +237,7 @@ function page(): HTMLElement[] {
     v.server && button('Prober 에서 열기', () => void orca.shell?.openExternal(console_ + v.server!.path)),
     v.server && v.counts.pending > 0 && button(`새 설명 ${v.counts.pending}개 올리기`, () => ((ask = { kind: 'publish' }), draw(true))),
     v.server && v.drafts.length > 0 && button(`초안 댓글 ${v.drafts.length}개 보내기`, () => act({ do: 'send' }), 'main'),
-    !v.server && v.files.length > 0 && button('팀에 공유', () => void share(), 'main'))
+    !v.server && v.branch !== v.base && v.files.length > 0 && button('팀에 공유', () => void share(), 'main'))
   const problem = error || (state.error ? `${state.error} 쓴 글은 이 컴퓨터에 남아 있어요.` : '')
   const bars = el('div', null, askBar(v), problem && el('div', { class: 'bar row red', role: 'alert' }, el('span', { class: 'grow' }, problem), v.server && button('지금 다시 보내기', () => act({ do: 'sync' }, false))),
     el('nav', { role: 'tablist' }, (['code', 'parts'] as const).map((t) => el('button', { role: 'tab', type: 'button', 'aria-selected': String(tab === t), onclick: () => ((tab = t), (form = null), draw(true)) }, t === 'code' ? '코드 리뷰' : '파트별 리뷰'))))
@@ -264,5 +264,6 @@ addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && (form || ask)) cancel()
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && form) (document.activeElement?.closest('.card,.parts')?.querySelector('button.main') as HTMLButtonElement | null)?.click()
 })
+draw(true)
 await load(true)
 setInterval(() => document.visibilityState === 'visible' && !busy && void load(), 5000)

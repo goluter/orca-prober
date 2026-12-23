@@ -104,6 +104,7 @@ test('공유한 뒤 에이전트가 새로 쓴 글은 올릴 때까지 나만 �
   const at = { path: 'a.ts', startLine: 6, endLine: 7 }
   await noteWhy(c, [{ ...at, what: '처음' }])
   await putReview(c, { title: '제목', parts: [{ part: 'domain', summary: 's', points: [{ text: '확인' }] }] })
+  put(['비밀'], 'memo.txt')
   const calls: any[] = []
   const ids: Record<string, string> = {}
   let last: any = { notes: [] }
@@ -116,7 +117,9 @@ test('공유한 뒤 에이전트가 새로 쓴 글은 올릴 때까지 나만 �
     if (path.endsWith('/parts')) return { parts: [] }
     return { number: 0, state: 'changeset' }
   }
-  await sync(c, call as any, { target: { teamId: 't', projectId: 'p' }, all: true } as any)
+  await sync(await change(), call as any, { target: { teamId: 't', projectId: 'p' }, all: true } as any)
+  assert.ok(!JSON.stringify(last).includes('memo.txt'), '추가하지 않은 파일은 안 보낸다')
+  assert.equal((await viewOf(await change())).counts.local, 1)
   assert.deepEqual(last.notes.map((n: any) => n.what).sort(), ['이유 없음', '처음'])
   assert.ok(calls.some(([m, p]) => m === 'PUT' && p.endsWith('/parts/domain')))
   await noteWhy(c, [{ ...at, what: '나중' }])

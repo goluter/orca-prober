@@ -31,7 +31,7 @@ export async function viewOf(change) {
     server: r.server && { path: `${r.server.path}/prs/${r.server.id}`, projectName: r.server.projectName }, syncedAt: r.remote?.at ?? null,
     files: change.files.map(({ hunks, ...f }) => ({ ...f, hunks: hunks.length })),
     notes, parts, drafts: r.drafts,
-    counts: { notes: notes.filter((n) => !n.missing && !n.lost).length, missing: missing.length, pending: shared ? notes.filter((n) => n.pending && !n.lost).length + parts.filter((p) => p.pending).length : 0, open: comments.filter((c) => !c.resolved && c.by !== 'me').length }
+    counts: { notes: notes.filter((n) => !n.missing && !n.lost).length, missing: missing.length, local: missing.filter((m) => change.files.some((f) => f.untracked && f.path === m.path) && !placed.some((n) => n.path === m.path && !n.lost)).length, pending: shared ? notes.filter((n) => n.pending && !n.lost).length + parts.filter((p) => p.pending).length : 0, open: comments.filter((c) => !c.resolved && c.by !== 'me').length }
   }
 }
 export { changeOf }

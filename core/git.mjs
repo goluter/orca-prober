@@ -89,7 +89,7 @@ async function untracked(root) {
     const at = join(root, path)
     const st = await lstat(at).catch(() => null)
     if (!st?.isFile()) continue
-    const file = { path, additions: 0, deletions: 0, hunks: [], added: true, generated: GENERATED.test(path) }
+    const file = { path, additions: 0, deletions: 0, hunks: [], added: true, untracked: true, generated: GENERATED.test(path) }
     const text = st.size > MAX_NEW ? '\0' : await readFile(at, 'utf8').catch(() => '\0')
     if (text.includes('\0')) out.push({ ...file, binary: true, generated: true })
     else if (text) {

@@ -16,7 +16,7 @@ export type FileRow = { path: string; previousPath?: string; additions: number; 
 export type View = {
   root: string; branch: string; base: string; repo: string | null; title: string; summary: string
   status: 'draft' | 'shared' | 'pr'; number: number; state: string | null; server: { path: string; projectName?: string } | null; syncedAt: number | null
-  files: FileRow[]; notes: Note[]; parts: Part[]; drafts: Draft[]; counts: { notes: number; missing: number; pending: number; open: number }
+  files: FileRow[]; notes: Note[]; parts: Part[]; drafts: Draft[]; counts: { notes: number; missing: number; local: number; pending: number; open: number }
 }
 export type Hunk = { lines: { t: ' ' | '+' | '-'; o?: number; n?: number; s: string }[] }
 export type State = { kind: 'none'; reason: string } | { kind: 'ok'; view: View; connected: boolean; console: string; error: string | null }

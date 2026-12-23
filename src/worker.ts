@@ -77,24 +77,31 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   }
   async function stateOf(c: Change | string): Promise<State> {
     if (typeof c === 'string') return { kind: 'none', reason: c }
-    return { kind: 'ok', view: await viewOf(c), connected: !!(await orca.secrets.get('token')), console: String((await orca.settings.get('consoleUrl')) ?? 'https://console.prober.im'), error: errors.get(id(c)) ?? null }
+    const view = await viewOf(c)
+    // 코드는 change.file 로 따로 준다. 목록에는 알아볼 만큼만 싣고, 개수(counts)는 그대로 둔다
+    let left = 300
+    view.notes = view.notes.filter((n) => !n.missing || left-- > 0).map((n) => ({ ...n, text: n.text.slice(0, 400) }))
+    view.files = view.files.slice(0, 2000)
+    return { kind: 'ok', view, connected: !!(await orca.secrets.get('token')), console: String((await orca.settings.get('consoleUrl')) ?? 'https://console.prober.im'), error: errors.get(id(c)) ?? null }
   }
 
-  orca.panels.handle('change.get', async (at) => {
+  // Orca 는 undefined 가 섞인 답과 1MiB 넘는 답을 거절한다
+  const handle: typeof orca.panels.handle = (name, run) => orca.panels.handle(name, (async (...input: Parameters<typeof run>) => JSON.parse(JSON.stringify((await run(...input)) ?? null))) as typeof run)
+  handle('change.get', async (at) => {
     const c = await changeAt(at)
     if (typeof c !== 'string' && (await load(c.root, c.branch)).server && Date.now() - (lastSync.get(id(c)) ?? 0) > SYNC_MS && (await orca.secrets.get('token')))
       void syncNow(c).catch(() => {}) // 못 보내도 기록은 남아 있다. 까닭은 error 로 보인다
     return stateOf(c)
   })
-  orca.panels.handle('change.file', async ({ path, ...at }) => {
+  handle('change.file', async ({ path, ...at }) => {
     const c = await need(at)
     const hunks = c.files.find((f) => f.path === path)?.hunks ?? []
     // 답 하나가 1MiB 까지라 아주 큰 파일은 앞부분만
     let left = 700_000
     return { hunks: hunks.flatMap((h) => ((left -= h.lines.reduce((n, l) => n + l.s.length + 40, 0)) > 0 ? [h] : [])) }
   })
-  orca.panels.handle('change.projects', async (at) => ({ projects: await findProjects(await call(), (await need(at)).repo) }))
-  orca.panels.handle('account.connect', async ({ token }) => {
+  handle('change.projects', async (at) => ({ projects: await findProjects(await call(), (await need(at)).repo) }))
+  handle('account.connect', async ({ token }) => {
     const t = token.trim()
     if (!/^pb_mcp_[\w-]+$/.test(t)) throw bad('Prober 개인 토큰은 pb_mcp_ 로 시작해요.')
     const me = await client({ api: String((await orca.settings.get('apiUrl')) ?? 'https://api.prober.im'), token: t })('GET', '/users/me')
@@ -114,7 +121,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     await orca.host.call('editor.open', { workspaceId: ws.id, path: relative(ws.path, fileOf(c.root, c.branch)) })
     return { opened: true }
   }
-  orca.panels.handle('change.open', open)
+  handle('change.open', open)
   orca.commands.register('open', async () => void (await open()))
 
   const act = async (c: Change, a: Act) => {
@@ -168,7 +175,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   }
   const pendingPart = async (c: Change, part: string) => !!(await viewOf(c)).parts.find((p: { part: string; pending: boolean }) => p.part === part)?.pending
 
-  orca.panels.handle('change.act', async (a) => {
+  handle('change.act', async (a) => {
     const c = await need(a)
     await act(c, a)
     orca.panels.post('change.changed', { root: c.root })

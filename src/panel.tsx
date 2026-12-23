@@ -85,7 +85,7 @@ function Share({ view }: { view: View }) {
     )
   const go = list.find((p) => p.projectId === read(project))
   return (
-    <Card title="팀에 공유할까요?" description={`${go?.projectName ?? ''} 프로젝트의 멤버가 설명 ${view.counts.notes}개와 바뀐 코드 조각을 볼 수 있어요. 이유 없는 코드 ${view.counts.missing}개도 「이유 없음」 으로 보여요.`}>
+    <Card title="팀에 공유할까요?" description={`${go?.projectName ?? ''} 프로젝트의 멤버가 설명 ${view.counts.notes}개와 바뀐 코드 조각을 볼 수 있어요. 이유 없는 코드 ${view.counts.missing - view.counts.local}개도 「이유 없음」 으로 보여요.${view.counts.local ? ' git 에 추가하지 않은 파일은 설명을 쓴 것만 보내요.' : ''}`}>
       <Stack gap="sm">
         {list.length > 1 && <Select label="프로젝트" value={read(project)} options={list.map((p) => ({ value: p.projectId, label: p.projectName }))} onChange={(v) => set(project, v)} />}
         <Row gap="xs">
@@ -136,7 +136,7 @@ export default function Panel() {
         <Button size="sm" disabled={!view.files.length || !!busy} onPress={show}>코드와 함께 보기</Button>
         {view.server ? (
           <Button size="sm" variant="outline" onPress={() => shell.openExternal(s.console + view.server!.path)}>Prober 에서 열기</Button>
-        ) : (
+        ) : view.branch !== view.base && (
           <Button size="sm" variant="outline" disabled={!view.files.length || !!busy} onPress={share}>팀에 공유</Button>
         )}
       </Row>
@@ -177,7 +177,7 @@ export default function Panel() {
       )}
       {missing.length > 0 && (
         <Stack gap="xs">
-          <Heading level={3}>이유 없음 {missing.length}</Heading>
+          <Heading level={3}>이유 없음 {view.counts.missing}</Heading>
           <List label="이유 없는 코드">
             {missing.slice(0, 30).map((n) => (
               <ListItem key={n.key} title={file(n)} description="왜 바꿨는지 아직 없어요.">
@@ -185,7 +185,7 @@ export default function Panel() {
               </ListItem>
             ))}
           </List>
-          {missing.length > 30 && <Link onPress={show}>모두 보기</Link>}
+          {view.counts.missing > 30 && <Link onPress={show}>모두 보기</Link>}
         </Stack>
       )}
       {notes.length > 0 && (

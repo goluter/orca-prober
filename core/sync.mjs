@@ -86,8 +86,11 @@ export async function payload(change, r, all) {
     })
   }
   // 새 설명이 기다리는 조각은 「이유 없음」 으로 보내지 않는다(place 가 이미 설명된 것으로 본다)
-  for (const m of missing) notes.push({ key: m.key, path: m.path, side: m.side, startLine: m.start, endLine: m.end, hunkText: m.text, what: NO_REASON })
-  const files = change.files.slice(0, 3000).map((f) => ({ path: f.path, additions: f.additions, deletions: f.deletions, ...(f.previousPath && { previousPath: f.previousPath }) }))
+  // git 에 추가하지 않은 파일은 백업이나 메모일 수 있다. 누가 설명을 쓴 것만 보낸다
+  const noted = new Set(notes.map((n) => n.path))
+  const local = new Set(change.files.filter((f) => f.untracked && !noted.has(f.path)).map((f) => f.path))
+  for (const m of missing) if (!local.has(m.path)) notes.push({ key: m.key, path: m.path, side: m.side, startLine: m.start, endLine: m.end, hunkText: m.text, what: NO_REASON })
+  const files = change.files.filter((f) => !local.has(f.path)).slice(0, 3000).map((f) => ({ path: f.path, additions: f.additions, deletions: f.deletions, ...(f.previousPath && { previousPath: f.previousPath }) }))
   return {
     held,
     dropped: Math.max(0, notes.length - 300),
