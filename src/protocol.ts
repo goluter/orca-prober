@@ -20,7 +20,7 @@ export type View = {
 }
 export type Hunk = { lines: { t: ' ' | '+' | '-'; o?: number; n?: number; s: string }[] }
 export type State = { kind: 'none'; reason: string } | { kind: 'ok'; view: View; connected: boolean; console: string; error: string | null }
-export type Project = { teamId: string; projectId: string; projectName: string; path: string }
+export type Project = { teamId: string; projectId: string; projectName: string; teamName?: string; path: string }
 /** 지금 보는 작업 공간이면 비우고, 전용 화면은 문서에 적힌 폴더를 준다 */
 export type At = { root?: string }
 export type Act = At &
@@ -44,7 +44,7 @@ declare module 'orca' {
     'change.get': { input: At; output: State }
     'change.file': { input: At & { path: string }; output: { hunks: Hunk[] } }
     'change.act': { input: Act; output: State }
-    'change.projects': { input: At; output: { projects: Project[] } }
+    'change.projects': { input: At; output: { first: boolean; projects: Project[] } }
     'change.open': { output: { opened: boolean } }
     'account.connect': { input: { token: string }; output: { name: string } }
   }

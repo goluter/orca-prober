@@ -7,7 +7,7 @@ import { assert, test } from 'orca/testing'
 import { changeOf, parseDiff, repoOf } from '../core/git.mjs'
 import { load } from '../core/record.mjs'
 import { editNote, noteWhy, putReview, revertNote, saveDraft, setLine } from '../core/ops.mjs'
-import { merge, payload, sync } from '../core/sync.mjs'
+import { findProjects, merge, payload, sync } from '../core/sync.mjs'
 import { viewOf } from '../core/view.mjs'
 
 const body = Array.from({ length: 40 }, (_, i) => `const v${i} = ${i}`)
@@ -146,4 +146,17 @@ test('나중에 고친 쪽이 이기고, 진 글은 되돌릴 수 있다', () =>
   const gone: any = { notes: [{ ...mine }] }
   merge(gone, { comments: [], codeNotes: [] }, {}, { id: 'me' })
   assert.equal(gone.notes[0].hidden, true)
+})
+
+test('처음 쓰는 저장소면 올릴 수 있는 프로젝트를 전부 주고, 아는 저장소면 그 프로젝트만 준다', async () => {
+  const known = [{ teamId: 't1', projectId: 'p1', projectName: 'shop', path: '/o/acme/projects/shop' }]
+  const call = (matches: any[]) => async (_: string, path: string) =>
+    path.startsWith('/resolve/repo') ? { matches }
+    : path === '/teams' ? [{ teamId: 't1', name: '에이크미', handle: 'acme' }, { teamId: 't2', name: '다른 팀', handle: null }]
+    : path === '/teams/t1/projects' ? [{ projectId: 'p1', name: 'shop', slug: 'shop' }] : [{ projectId: 'p2', name: 'lab', slug: null }]
+  assert.deepEqual(await findProjects(call(known) as any, 'acme/shop'), { first: false, projects: known })
+  assert.deepEqual(await findProjects(call([]) as any, 'acme/new'), { first: true, projects: [
+    { teamId: 't1', projectId: 'p1', projectName: 'shop', teamName: '에이크미', path: '/o/acme/projects/shop' },
+    { teamId: 't2', projectId: 'p2', projectName: 'lab', teamName: '다른 팀', path: '/o/t2/projects/p2' },
+  ] })
 })

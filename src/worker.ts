@@ -100,7 +100,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     let left = 700_000
     return { hunks: hunks.flatMap((h) => ((left -= h.lines.reduce((n, l) => n + l.s.length + 40, 0)) > 0 ? [h] : [])) }
   })
-  handle('change.projects', async (at) => ({ projects: await findProjects(await call(), (await need(at)).repo) }))
+  handle('change.projects', async (at) => findProjects(await call(), (await need(at)).repo))
   handle('account.connect', async ({ token }) => {
     const t = token.trim()
     if (!/^pb_mcp_[\w-]+$/.test(t)) throw bad('Prober 개인 토큰은 pb_mcp_ 로 시작해요.')

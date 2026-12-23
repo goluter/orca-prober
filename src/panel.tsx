@@ -41,9 +41,10 @@ const share = () =>
     const s = read(state)
     if (s?.kind !== 'ok') return
     if (!s.connected) return set(open, 'connect')
-    const found = (await plugin.request('change.projects', {})).projects
+    const { first, projects: found } = await plugin.request('change.projects', {})
     set(projects, found)
-    set(project, found[0]?.projectId ?? '')
+    // 처음 쓰는 저장소는 미리 골라 두지 않는다. 다른 팀에 올리면 지울 수 없다
+    set(project, first ? '' : (found[0]?.projectId ?? ''))
     set(open, 'share')
   })
 const connect = () =>
@@ -79,15 +80,15 @@ function Share({ view }: { view: View }) {
   const list = read(projects)
   if (!list.length)
     return (
-      <Callout tone="warning" title="이 저장소를 쓰는 프로젝트가 없어요">
-        <Text size="sm">{view.repo ?? '이 저장소'} 를 Prober 프로젝트에 먼저 연결해 주세요.</Text>
+      <Callout tone="warning" title="올릴 프로젝트가 없어요">
+        <Text size="sm">Prober 콘솔에서 프로젝트를 먼저 만들어 주세요.</Text>
       </Callout>
     )
   const go = list.find((p) => p.projectId === read(project))
   return (
-    <Card title="팀에 공유할까요?" description={`${go?.projectName ?? ''} 프로젝트의 멤버가 설명 ${view.counts.notes}개와 바뀐 코드 조각을 볼 수 있어요. 이유 없는 코드 ${view.counts.missing - view.counts.local}개도 「이유 없음」 으로 보여요.${view.counts.local ? ' git 에 추가하지 않은 파일은 설명을 쓴 것만 보내요.' : ''}`}>
+    <Card title="팀에 공유할까요?" description={!go ? `${view.repo} 는 처음 공유하는 저장소예요. 올릴 프로젝트를 골라 주세요.` : `${go.teamName ? `${go.teamName} 팀 ` : ''}${go.projectName} 프로젝트의 멤버가 설명 ${view.counts.notes}개와 바뀐 코드 조각을 볼 수 있어요. 이유 없는 코드 ${view.counts.missing - view.counts.local}개도 「이유 없음」 으로 보여요.${view.counts.local ? ' git 에 추가하지 않은 파일은 설명을 쓴 것만 보내요.' : ''}`}>
       <Stack gap="sm">
-        {list.length > 1 && <Select label="프로젝트" value={read(project)} options={list.map((p) => ({ value: p.projectId, label: p.projectName }))} onChange={(v) => set(project, v)} />}
+        {(list.length > 1 || !go) && <Select label="프로젝트" placeholder="프로젝트 고르기" value={read(project) || undefined} options={list.map((p) => ({ value: p.projectId, label: p.teamName ? `${p.teamName} · ${p.projectName}` : p.projectName }))} onChange={(v) => set(project, v)} />}
         <Row gap="xs">
           <Button size="sm" disabled={!go || !!read(working)} onPress={() => go && act('share', { do: 'share', project: go })}>공유</Button>
           <Button size="sm" variant="ghost" onPress={() => set(open, null)}>취소</Button>

@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "prober",
   "name": "Prober",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "에이전트가 코드를 왜 이렇게 썼는지 코드 줄 옆에 남기고, PR 을 열기 전에 팀과 설명과 댓글을 주고받아요.",
   "author": { "name": "goluter", "url": "https://github.com/goluter" },
   "repository": "https://github.com/goluter/orca-prober",

@@ -104,7 +104,13 @@ export const partSig = (p) => sha(JSON.stringify([p.summary, p.points.map(({ che
 
 export async function findProjects(call, repo) {
   if (!repo) throw bad('GitHub 에 연결된 저장소가 아니에요.')
-  return (await call('GET', `/resolve/repo?repo=${enc(repo)}`)).matches
+  const { matches } = await call('GET', `/resolve/repo?repo=${enc(repo)}`)
+  if (matches.length) return { first: false, projects: matches }
+  // 서버는 이 저장소로 올라온 기록에서 프로젝트를 찾는다. 처음이면 그 기록이 없으니 사람이 고른다
+  const teams = await call('GET', '/teams')
+  const lists = await Promise.all(teams.map((t) => call('GET', `/teams/${t.teamId}/projects`)))
+  const projects = teams.flatMap((t, i) => lists[i].map((p) => ({ teamId: t.teamId, projectId: p.projectId, projectName: p.name, teamName: t.name, path: `/o/${t.handle ?? t.teamId}/projects/${p.slug ?? p.projectId}` })))
+  return { first: true, projects }
 }
 
 /** 읽기 → 합치기 → 보내기. 서버에 없는 변경(처음)은 `target` 을 줘야 만든다.
