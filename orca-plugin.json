@@ -1,0 +1,38 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "prober",
+  "name": "Prober",
+  "version": "0.1.0",
+  "description": "에이전트가 코드를 왜 이렇게 썼는지 코드 줄 옆에 남기고, PR 을 열기 전에 팀과 설명과 댓글을 주고받아요.",
+  "author": { "name": "goluter", "url": "https://github.com/goluter" },
+  "repository": "https://github.com/goluter/orca-prober",
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "engines": { "orca": ">=1.4.276" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" },
+    { "kind": "settings:own" },
+    { "kind": "secrets:own" }
+  ],
+  "contributes": {
+    "panels": [{ "id": "prober", "title": "Prober", "icon": { "path": "M12 3 20 6v6c0 5-3.5 7.6-8 9-4.500-1.400-8-4-8-9V6zM8.500 12l2.500 2.500 4.500-5", "mode": "stroke" }, "entry": "src/panel.tsx", "ui": "components" }],
+    "customEditors": [{ "id": "change", "title": "Prober", "extensions": [".proberchange"], "entry": "editor/frame.ts", "frame": "isolated" }],
+    "commands": [{ "id": "open", "title": "Prober: 코드와 함께 보기", "when": "workspace" }],
+    "settings": [
+      { "key": "apiUrl", "title": "API 주소", "description": "직접 띄운 Prober 를 쓸 때만 바꿔요.", "type": "string", "default": "https://api.prober.im" },
+      { "key": "consoleUrl", "title": "콘솔 주소", "description": "「Prober 에서 열기」 가 여는 곳이에요.", "type": "string", "default": "https://console.prober.im" }
+    ],
+    "mcpServers": [
+      {
+        "name": "prober-changes",
+        "command": "node",
+        "args": ["-e", "const{join}=require('path'),f=join(require('os').homedir(),'.prober','mcp-server');let p;try{p=require('fs').readFileSync(f,'utf8').trim()}catch{console.error('prober: '+f+' is missing. Enable the Prober plugin in Orca once, then restart this session.');process.exit(1)}import(require('url').pathToFileURL(p).href)"]
+      }
+    ]
+  }
+}

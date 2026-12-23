@@ -1,0 +1,177 @@
+// 사이드바와 전용 화면에 답하고, Prober 와 맞춘다. 토큰은 Orca 의 비밀 저장소에만 있다.
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { dirname, join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { OrcaWorkerApi } from 'orca/worker'
+import { changeOf, topOf } from '../core/git.mjs'
+import { fileOf, load, update } from '../core/record.mjs'
+import { bad, editNote, revertNote, saveDraft, setLine, setPoint } from '../core/ops.mjs'
+import { client, findProjects, remote, sync } from '../core/sync.mjs'
+import { viewOf } from '../core/view.mjs'
+import type { Act, At, State } from './protocol'
+
+type Change = NonNullable<Awaited<ReturnType<typeof changeOf>>> & { branch: string }
+const SYNC_MS = 20_000
+const POINTER = join(homedir(), '.prober', 'mcp-server')
+
+export default async function activate(orca: OrcaWorkerApi): Promise<void> {
+  // 매니페스트에는 설치 위치를 적을 수 없어서, 에이전트 쪽이 읽을 자리에 적어 둔다
+  const server = fileURLToPath(new URL('../mcp/server.mjs', import.meta.url))
+  if ((await readFile(POINTER, 'utf8').catch(() => '')) !== server)
+    await mkdir(dirname(POINTER), { recursive: true }).then(() => writeFile(POINTER, server)).catch((e: Error) => orca.log(`MCP 서버 위치를 못 적었어요: ${e.message}`))
+
+  const errors = new Map<string, string>()
+  const lastSync = new Map<string, number>()
+  const busy = new Map<string, Promise<unknown>>()
+
+  /** 화면이 준 폴더는 Orca 에 열린 작업 공간일 때만 받는다 */
+  async function rootOf(at: At | undefined): Promise<string | null> {
+    const { workspaces } = await orca.host.call('workspace.list')
+    const local = workspaces.filter((w) => !w.hostId || w.hostId === 'local')
+    if (at?.root) {
+      const root = at.root
+      if (!local.some((w) => root === w.path || w.path.startsWith(`${root}/`) || root.startsWith(`${w.path}/`))) throw bad('Orca 에 열린 작업 공간이 아니에요.', 'not_permitted')
+      return root
+    }
+    const here = await orca.host.call('workspace.readContext')
+    const ws = here && (local.find((w) => w.id === here.workspaceId) ?? local.find((w) => here.workspaceId?.includes(w.path)))
+    return ws ? (await topOf(ws.path)) || null : null
+  }
+  async function changeAt(at: At | undefined): Promise<Change | string> {
+    const root = await rootOf(at)
+    if (!root) return '이 컴퓨터에 있는 git 작업 공간을 열면 바뀐 코드가 보여요.'
+    const c = await changeOf(root)
+    if (!c) return '아직 커밋이 없는 레포예요.'
+    if (!c.branch) return '브랜치에 있지 않아요. 브랜치를 만들면 기록을 시작해요.'
+    return c as Change
+  }
+  const need = async (at: At | undefined) => {
+    const c = await changeAt(at)
+    if (typeof c === 'string') throw bad(c)
+    return c
+  }
+  const call = async () => {
+    const token = await orca.secrets.get('token')
+    if (!token) throw bad('먼저 Prober 에 연결해 주세요.')
+    return client({ api: String((await orca.settings.get('apiUrl')) ?? 'https://api.prober.im'), token })
+  }
+  const id = (c: Change) => `${c.root}\n${c.branch}`
+  /** 같은 변경은 한 번에 하나씩 맞춘다 */
+  function alone<T>(c: Change, run: () => Promise<T>): Promise<T> {
+    const next = (busy.get(id(c)) ?? Promise.resolve()).catch(() => {}).then(run)
+    busy.set(id(c), next)
+    return next
+  }
+  async function syncNow(c: Change, options: Parameters<typeof sync>[2] = {}) {
+    lastSync.set(id(c), Date.now())
+    try {
+      await alone(c, async () => sync(c, await call(), options))
+      errors.delete(id(c))
+    } catch (e) {
+      errors.set(id(c), (e as Error).message)
+      throw e
+    } finally {
+      orca.panels.post('change.changed', { root: c.root })
+    }
+  }
+  async function stateOf(c: Change | string): Promise<State> {
+    if (typeof c === 'string') return { kind: 'none', reason: c }
+    return { kind: 'ok', view: await viewOf(c), connected: !!(await orca.secrets.get('token')), console: String((await orca.settings.get('consoleUrl')) ?? 'https://console.prober.im'), error: errors.get(id(c)) ?? null }
+  }
+
+  orca.panels.handle('change.get', async (at) => {
+    const c = await changeAt(at)
+    if (typeof c !== 'string' && (await load(c.root, c.branch)).server && Date.now() - (lastSync.get(id(c)) ?? 0) > SYNC_MS && (await orca.secrets.get('token')))
+      void syncNow(c).catch(() => {}) // 못 보내도 기록은 남아 있다. 까닭은 error 로 보인다
+    return stateOf(c)
+  })
+  orca.panels.handle('change.file', async ({ path, ...at }) => {
+    const c = await need(at)
+    const hunks = c.files.find((f) => f.path === path)?.hunks ?? []
+    // 답 하나가 1MiB 까지라 아주 큰 파일은 앞부분만
+    let left = 700_000
+    return { hunks: hunks.flatMap((h) => ((left -= h.lines.reduce((n, l) => n + l.s.length + 40, 0)) > 0 ? [h] : [])) }
+  })
+  orca.panels.handle('change.projects', async (at) => ({ projects: await findProjects(await call(), (await need(at)).repo) }))
+  orca.panels.handle('account.connect', async ({ token }) => {
+    const t = token.trim()
+    if (!/^pb_mcp_[\w-]+$/.test(t)) throw bad('Prober 개인 토큰은 pb_mcp_ 로 시작해요.')
+    const me = await client({ api: String((await orca.settings.get('apiUrl')) ?? 'https://api.prober.im'), token: t })('GET', '/users/me')
+    await orca.secrets.set('token', t)
+    errors.clear()
+    return { name: me.nickname || me.email }
+  })
+
+  async function open() {
+    const c = await need(undefined)
+    const here = await orca.host.call('workspace.readContext')
+    const { workspaces } = await orca.host.call('workspace.list')
+    const ws = workspaces.find((w) => w.id === here?.workspaceId) ?? workspaces.find((w) => c.root.startsWith(w.path) || w.path.startsWith(c.root))
+    if (!ws) throw bad('작업 공간을 찾지 못했어요.')
+    // 아직 기록이 없어도 열 파일은 있어야 한다
+    await update(c.root, c.branch, (r) => void (r.openedAt ??= Date.now()))
+    await orca.host.call('editor.open', { workspaceId: ws.id, path: relative(ws.path, fileOf(c.root, c.branch)) })
+    return { opened: true }
+  }
+  orca.panels.handle('change.open', open)
+  orca.commands.register('open', async () => void (await open()))
+
+  const act = async (c: Change, a: Act) => {
+    const shared = !!(await load(c.root, c.branch)).server
+    const push = (o?: Parameters<typeof sync>[2]) => syncNow(c, o)
+    // 사람이 고친 글은 공유 중이면 바로 보낸다. 못 보내도 저장은 됐으니 실패로 답하지 않는다
+    const later = () => (shared ? push().catch(() => {}) : undefined)
+    const other = (key: string) => (key.startsWith('s:') ? key.slice(2) : null)
+    const direct = async (action: Record<string, unknown>) => (await remote(c, await call(), action), push())
+    switch (a.do) {
+      case 'edit':
+        if (other(a.key)) return direct({ kind: 'other', id: other(a.key), fields: { what: a.what, why: a.why || null } })
+        await editNote(c, a.key, { what: a.what, why: a.why })
+        return later()
+      case 'line': {
+        const o = other(a.key)
+        if (o) {
+          const n = (await viewOf(c)).notes.find((x: { key: string }) => x.key === a.key)
+          const rest = (n?.lineNotes ?? []).filter((l: { at: number }) => l.at !== a.at)
+          return direct({ kind: 'other', id: o, fields: { lineNotes: [...rest, ...(a.text.trim() ? [{ at: a.at, text: a.text.trim() }] : [])] } })
+        }
+        await setLine(c, a.key, a.at, a.text)
+        return later()
+      }
+      case 'revert':
+        await revertNote(c, a.key)
+        return later()
+      case 'draft':
+        return void (await saveDraft(c, a))
+      case 'comment':
+        // 먼저 초안으로 남기고 그것만 보낸다: 보내다 끊겨도 글을 잃지 않는다
+        return push({ sendDrafts: await saveDraft(c, { noteKey: a.noteKey, body: a.body }) })
+      case 'resolve':
+        return direct({ kind: 'resolve', id: a.id, resolved: a.resolved })
+      case 'check':
+        await setPoint(c, a.part, { key: a.key, checked: a.checked })
+        return shared && !(await pendingPart(c, a.part)) ? direct({ kind: 'check', part: a.part, key: a.key, checked: a.checked }) : undefined
+      case 'point':
+        if (shared && !(await pendingPart(c, a.part))) return direct({ kind: 'point', part: a.part, text: a.text.trim() })
+        return void (await setPoint(c, a.part, { text: a.text }))
+      case 'share':
+        if (c.branch === c.base) throw bad(`${c.branch} 에서는 공유할 수 없어요. 브랜치를 만들어 주세요.`)
+        return push({ target: a.project, all: true })
+      case 'publish':
+        return push({ all: true })
+      case 'send':
+        return push({ sendDrafts: 'all' })
+      case 'sync':
+        return push()
+    }
+  }
+  const pendingPart = async (c: Change, part: string) => !!(await viewOf(c)).parts.find((p: { part: string; pending: boolean }) => p.part === part)?.pending
+
+  orca.panels.handle('change.act', async (a) => {
+    const c = await need(a)
+    await act(c, a)
+    orca.panels.post('change.changed', { root: c.root })
+    return stateOf(await need(a))
+  })
+}
