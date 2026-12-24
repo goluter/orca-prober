@@ -7,13 +7,18 @@ export function client({ api, token, fetch: f = fetch }) {
   const url = new URL(api)
   // 토큰이 평문으로 나가지 않게. 내 컴퓨터에서 띄운 서버만 http 를 받는다
   if (url.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(url.hostname)) throw bad('Prober 주소는 https 여야 해요.')
-  return async (method, path, body) => {
+  // token 은 글이거나, 거절된 토큰을 받아 새것을 주는 함수다
+  return async function call(method, path, body, used) {
+    const bearer = typeof token === 'function' ? await token(used) : token
+    if (!bearer) throw bad('먼저 Prober 에 연결해 주세요.')
     let res
     try {
-      res = await f(url.origin + path, { method, redirect: 'error', signal: AbortSignal.timeout(20_000), headers: { authorization: `Bearer ${token}`, ...(body && { 'content-type': 'application/json' }) }, body: body && JSON.stringify(body) })
+      res = await f(url.origin + path, { method, redirect: 'error', signal: AbortSignal.timeout(20_000), headers: { authorization: `Bearer ${bearer}`, ...(body && { 'content-type': 'application/json' }) }, body: body && JSON.stringify(body) })
     } catch {
       throw Object.assign(new Error('Prober 에 닿지 못했어요. 인터넷 연결을 확인해 주세요.'), { offline: true })
     }
+    // 거절된 요청은 처리되지 않았으니 새 토큰으로 한 번 더 보내도 두 번 써지지 않는다
+    if (res.status === 401 && typeof token === 'function' && !used && (await token(bearer)) !== bearer) return call(method, path, body, bearer)
     const text = await res.text()
     let json = null
     try {
@@ -21,7 +26,7 @@ export function client({ api, token, fetch: f = fetch }) {
     } catch {}
     if (res.ok) return json
     const said = Array.isArray(json?.message) ? json.message[0] : json?.message
-    throw Object.assign(new Error(res.status === 401 ? '연결이 끊겼어요. 토큰을 다시 넣어 주세요.' : res.status === 403 ? '이 프로젝트에 쓸 권한이 없어요.' : (said ?? `Prober 가 답하지 못했어요 (${res.status}).`)), { status: res.status })
+    throw Object.assign(new Error(res.status === 401 ? '연결이 끊겼어요. 다시 연결해 주세요.' : res.status === 403 ? '이 프로젝트에 쓸 권한이 없어요.' : (said ?? `Prober 가 답하지 못했어요 (${res.status}).`)), { status: res.status })
   }
 }
 

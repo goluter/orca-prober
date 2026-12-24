@@ -16,5 +16,6 @@ const view = {
 
 export default defineCheck({
   noWorkspace: { results: { 'workspace.list': { workspaces: [], truncated: false }, 'workspace.readContext': null } },
-  work: { requests: { 'change.get': { kind: 'ok', view, connected: true, agents: [], console: 'https://example.com', error: null } } }
+  work: { requests: { 'change.get': { kind: 'ok', view, connected: true, login: { url: null, error: null }, agents: [], console: 'https://example.com', error: null } } },
+  login: { requests: { 'change.get': { kind: 'ok', view: { ...view, server: { path: '/x' } }, connected: false, login: { url: 'https://example.com', error: null }, agents: [], console: 'https://example.com', error: null } } }
 })

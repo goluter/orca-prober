@@ -17,7 +17,10 @@ const project = atom('')
 const say = (e: unknown) => set(failed, (e as Error).message)
 async function load() {
   try {
-    set(state, await plugin.request('change.get', {}))
+    const was = read(state), now = await plugin.request('change.get', {})
+    set(state, now)
+    // 브라우저에서 허용하고 돌아왔으면 연결 칸을 접는다
+    if (was?.kind === 'ok' && was.login.url && now.kind === 'ok' && !now.login.url && !now.login.error && read(open) === 'connect') set(open, null)
   } catch (e) {
     say(e)
   }
@@ -65,15 +68,35 @@ export function setup(ctx: PanelContext): () => void {
 
 const file = (n: { path: string; start?: number }) => `${n.path.split('/').at(-1)}${n.start ? `:${n.start}` : ''}`
 
-function Connect() {
-  return (
-    <Card title="Prober 에 연결" description="콘솔의 설정 › 연결에서 개인 토큰을 만들어 붙여 넣어요. 이 컴퓨터의 비밀 저장소에만 남아요.">
-      <Stack gap="sm">
-        <Input label="개인 토큰" type="password" placeholder="pb_mcp_" value={read(token)} onChange={(v) => set(token, v)} onSubmit={connect} />
+/** 주소를 받는 데 오래 걸리면 Orca 가 브라우저를 열어 주지 않는다. 그때는 「브라우저 열기」 를 누른다 */
+const browse = (url: string) => shell.openExternal(url).catch(() => {})
+const login = () => run('login', async () => void (await browse((await plugin.request('account.login', undefined, { timeoutMs: 60_000 })).url)))
+const stop = () => run('cancel', async () => (await plugin.request('account.cancel'), set(open, null)))
+function Connect({ login: { url, error } }: { login: { url: string | null; error: string | null } }) {
+  if (url)
+    return (
+      <Card title="브라우저에서 허용을 눌러 주세요" description="허용하면 이 화면이 저절로 바뀌어요.">
         <Row gap="xs">
-          <Button size="sm" disabled={!read(token).trim() || !!read(working)} onPress={connect}>연결</Button>
+          <Button size="sm" variant="outline" onPress={() => browse(url)}>브라우저 열기</Button>
+          <Button size="sm" variant="ghost" onPress={stop}>취소</Button>
+        </Row>
+      </Card>
+    )
+  return (
+    <Card title="Prober 에 연결" description="브라우저에서 Prober 에 로그인하고 허용하면 바로 연결돼요.">
+      <Stack gap="sm">
+        {error && <Callout tone="danger"><Text size="sm">{error}</Text></Callout>}
+        <Row gap="xs">
+          <Button size="sm" disabled={!!read(working)} onPress={login}>{read(working) === 'login' ? '여는 중' : '브라우저로 연결'}</Button>
           <Button size="sm" variant="ghost" onPress={() => set(open, null)}>취소</Button>
         </Row>
+        <Collapsible title="토큰으로 연결" description="브라우저를 쓸 수 없을 때">
+          <Stack gap="sm">
+            <Text size="sm" muted>콘솔의 설정 › 연결에서 개인 토큰을 만들어 붙여 넣어요. 이 컴퓨터의 비밀 저장소에만 남아요.</Text>
+            <Input label="개인 토큰" type="password" placeholder="pb_mcp_" value={read(token)} onChange={(v) => set(token, v)} onSubmit={connect} />
+            <Row><Button size="sm" variant="outline" disabled={!read(token).trim() || !!read(working)} onPress={connect}>연결</Button></Row>
+          </Stack>
+        </Collapsible>
       </Stack>
     </Card>
   )
@@ -172,12 +195,12 @@ export default function Panel() {
             <Text size="sm">{s.error} 쓴 글은 이 컴퓨터에 남아 있어요.</Text>
             <Row gap="xs">
               <Button size="sm" disabled={!!busy} onPress={() => act('sync', { do: 'sync' })}>지금 다시 보내기</Button>
-              <Button size="sm" variant="ghost" onPress={() => set(open, 'connect')}>토큰 바꾸기</Button>
+              <Button size="sm" variant="ghost" onPress={() => set(open, 'connect')}>다시 연결</Button>
             </Row>
           </Stack>
         </Callout>
       )}
-      {(read(open) === 'connect' || (view.server && !s.connected)) && <Connect />}
+      {(read(open) === 'connect' || (view.server && !s.connected)) && <Connect login={s.login} />}
       {read(open) === 'share' && <Share view={view} />}
       {!view.files.length && <EmptyState icon="code" title="바뀐 코드가 없어요" description={`${view.base} 와 다른 코드가 생기면 여기에 설명이 모여요.`} />}
       {view.status === 'pr' && <Text size="sm" muted>PR 이 생겨서 번호가 붙었어요. 설명과 댓글은 그대로 있어요.</Text>}

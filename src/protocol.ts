@@ -40,7 +40,7 @@ export type Fix = { id: string; path: string; side: 'new' | 'old'; start: number
 /** 이 작업 공간에 떠 있는 에이전트. 앞에 있을수록 보내기에 알맞다 */
 export type Agent = { id: string; agent: string; title: string; state: 'working' | 'blocked' | 'waiting' | 'done'; since: number; asks: boolean; author: boolean }
 export type Hunk = { lines: { t: ' ' | '+' | '-'; o?: number; n?: number; s: string }[] }
-export type State = { kind: 'none'; reason: string } | { kind: 'ok'; view: View; connected: boolean; agents: Agent[]; console: string; error: string | null }
+export type State = { kind: 'none'; reason: string } | { kind: 'ok'; view: View; connected: boolean; /** url: 브라우저에서 허용을 기다리는 주소 */ login: { url: string | null; error: string | null }; agents: Agent[]; console: string; error: string | null }
 export type Project = { teamId: string; projectId: string; projectName: string; teamName?: string; path: string }
 /** 지금 보는 작업 공간이면 비우고, 전용 화면은 문서에 적힌 폴더를 준다 */
 export type At = { root?: string }
@@ -82,6 +82,8 @@ declare module 'orca' {
     'change.act': { input: Act; output: State }
     'change.projects': { input: At; output: { first: boolean; projects: Project[] } }
     'change.open': { input: { tab?: Tab }; output: { opened: boolean } }
+    'account.login': { output: { url: string } }
+    'account.cancel': { output: { done: true } }
     'account.connect': { input: { token: string }; output: { name: string } }
   }
   interface PluginPanelEvents {

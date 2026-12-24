@@ -7,6 +7,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { changeOf, topOf } from '../core/git.mjs'
 import { fileOf, load, update } from '../core/record.mjs'
 import { bad, editNote, revertNote, saveDraft, setLine, setPoint } from '../core/ops.mjs'
+import { auth } from '../core/oauth.mjs'
 import { client, findProjects, remote, sync } from '../core/sync.mjs'
 import { viewOf } from '../core/view.mjs'
 import { aboutView, drop, editAbout, issueBrief, saveItem, scopeText } from '../core/about.mjs'
@@ -55,10 +56,11 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     return c
   }
   const call = async () => {
-    const token = await orca.secrets.get('token')
-    if (!token) throw bad('먼저 Prober 에 연결해 주세요.')
-    return client({ api: String((await orca.settings.get('apiUrl')) ?? 'https://api.prober.im'), token })
+    if (!(await orca.secrets.get('token'))) throw bad('먼저 Prober 에 연결해 주세요.')
+    return client({ api: await apiUrl(), token: door.token })
   }
+  const apiUrl = async () => String((await orca.settings.get('apiUrl')) ?? 'https://api.prober.im')
+  const door = auth({ api: apiUrl, secrets: orca.secrets, saved: async () => errors.clear(), changed: () => orca.panels.post('change.changed', { root: '' }) })
   const id = (c: Change) => `${c.root}\n${c.branch}`
   /** 같은 변경은 한 번에 하나씩 맞춘다 */
   function alone<T>(c: Change, run: () => Promise<T>): Promise<T> {
@@ -136,7 +138,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     let left = 300
     view.notes = view.notes.filter((n) => !n.missing || left-- > 0).map((n) => ({ ...n, text: n.text.slice(0, 400) }))
     view.files = view.files.slice(0, 2000)
-    return { kind: 'ok', view, connected: !!(await orca.secrets.get('token')), agents: await agentsOf(c).catch(() => []), console: String((await orca.settings.get('consoleUrl')) ?? 'https://console.prober.im'), error: errors.get(id(c)) ?? null }
+    return { kind: 'ok', view, connected: !!(await orca.secrets.get('token')), login: door.status(), agents: await agentsOf(c).catch(() => []), console: String((await orca.settings.get('consoleUrl')) ?? 'https://console.prober.im'), error: errors.get(id(c)) ?? null }
   }
 
   // Orca 는 undefined 가 섞인 답과 1MiB 넘는 답을 거절한다
@@ -155,10 +157,13 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     return { hunks: hunks.flatMap((h) => ((left -= h.lines.reduce((n, l) => n + l.s.length + 40, 0)) > 0 ? [h] : [])) }
   })
   handle('change.projects', async (at) => findProjects(await call(), (await need(at)).repo))
+  handle('account.login', () => door.start())
+  handle('account.cancel', async () => (door.cancel(), { done: true as const }))
   handle('account.connect', async ({ token }) => {
     const t = token.trim()
     if (!/^pb_mcp_[\w-]+$/.test(t)) throw bad('Prober 개인 토큰은 pb_mcp_ 로 시작해요.')
-    const me = await client({ api: String((await orca.settings.get('apiUrl')) ?? 'https://api.prober.im'), token: t })('GET', '/users/me')
+    const me = await client({ api: await apiUrl(), token: t })('GET', '/users/me')
+    door.cancel()
     await orca.secrets.set('token', t)
     errors.clear()
     return { name: me.nickname || me.email }
