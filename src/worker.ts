@@ -9,8 +9,10 @@ import { fileOf, load, update } from '../core/record.mjs'
 import { bad, editNote, revertNote, saveDraft, setLine, setPoint } from '../core/ops.mjs'
 import { client, findProjects, remote, sync } from '../core/sync.mjs'
 import { viewOf } from '../core/view.mjs'
-import { markSeen, markSent, rankAgents, resolveFix, saveFix, stateOf as fixState, writeBrief } from '../core/fix.mjs'
-import type { Act, Agent, At, State } from './protocol'
+import { aboutView, drop, editAbout, issueBrief, saveItem, scopeText } from '../core/about.mjs'
+import { markAsked, measureBrief, saveMetric, suggestBrief } from '../core/metric.mjs'
+import { markSeen, markSent, putBrief, rankAgents, resolveFix, saveFix, stateOf as fixState, writeBrief } from '../core/fix.mjs'
+import type { Act, Agent, At, State, Tab } from './protocol'
 
 type Change = NonNullable<Awaited<ReturnType<typeof changeOf>>> & { branch: string }
 const SYNC_MS = 20_000
@@ -92,25 +94,40 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     const wrote = [...r.notes].filter((n: any) => n.session).sort((a: any, b: any) => Number(paths.has(b.path)) - Number(paths.has(a.path)) || (a.at < b.at ? 1 : -1))
     return rankAgents(agents, [...new Set(wrote.map((n: any) => n.session as string))])
   }
-  async function sendFixes(c: Change, a: Extract<Act, { do: 'fixSend' }>) {
+  /** 에이전트에게 한 줄을 건넨다. to 가 없으면 새 에이전트. 받은 터미널을 돌려준다 */
+  async function deliver(c: Change, to: string | undefined, prompt: string, file: string): Promise<string> {
     const ws = await workspaceOf(c.root)
     if (!ws) throw bad('작업 공간을 찾지 못했어요.')
+    if (!to) return (await orca.host.call('agent.launch', { workspaceId: ws.id, agent: 'claude', prompt })).terminalId
+    // 치기 바로 전에 다시 본다: 질문이 떠 있는 터미널에 치면 그 질문의 답이 된다
+    const now = (await orca.host.call('agents.list', { workspaceId: ws.id })).agents.find((x) => x.terminalId === to)
+    if (!now) throw bad('그 에이전트가 닫혔어요. 다시 골라 주세요.', 'conflict')
+    if (now.state === 'blocked' || now.state === 'waiting') throw bad('그 에이전트가 답을 기다리고 있어요. 터미널에서 먼저 답해 주세요.', 'conflict')
+    const { accepted } = await orca.host.call('terminal.sendText', { terminalId: to, text: prompt, enter: true })
+    if (!accepted) throw bad(`터미널이 글을 받지 않았어요. 에이전트에게 이 파일을 읽으라고 해 주세요: ${file}`)
+    return to
+  }
+  async function measure(c: Change, ids: string[], to?: string) {
+    const views = (await viewOf(c)).metrics.filter((m) => ids.includes(m.id))
+    if (!views.length) throw bad('잴 지표가 없어요.')
+    const file = await putBrief(c, measureBrief(c, views, await scopeText(c)), 'metrics')
+    await markAsked(c, ids, await deliver(c, to, `Prober 에서 지표 ${views.length}개를 재 달라고 했어요. 이 파일을 읽고 적힌 방법대로 재 주세요: ${file}`, file))
+  }
+  async function delegate(c: Change, what: 'issue' | 'metrics', to?: string) {
+    const { about } = aboutView(await load(c.root, c.branch), c.branch)
+    if (what === 'issue' && !about.issue) throw bad('이슈를 먼저 연결해 주세요.')
+    const file = await putBrief(c, what === 'issue' ? issueBrief(c, about.issue) : suggestBrief(c, await scopeText(c)), what === 'issue' ? 'overview' : 'suggest')
+    const got = await deliver(c, to, `Prober 에서 ${what === 'issue' ? '이슈를 읽고 개요를 채워' : '잴 지표를 추천해'} 달라고 했어요. 이 파일을 읽고 해 주세요: ${file}`, file)
+    await update(c.root, c.branch, (r) => void (r.asked = { ...r.asked, noIdeas: undefined, [what]: { at: new Date().toISOString(), to: got } }))
+  }
+  async function sendFixes(c: Change, a: Extract<Act, { do: 'fixSend' }>) {
     const r = await load(c.root, c.branch)
     const mine = r.fixes.filter((f: any) => a.ids.includes(f.id) && ['unsent', 'sent'].includes(fixState(f)))
     if (!mine.length) throw bad('보낼 것이 없어요.')
     const sent = mine.map((f: any) => ({ id: f.id, body: f.thread.at(-1).body }))
     const file = await writeBrief(c, sent.map((s: { id: string }) => s.id), (a.message ?? '').trim().slice(0, 5000))
     const prompt = `Prober 에서 고칠 것 ${sent.length}개를 보냈어요. 이 파일을 읽고 하나씩 고쳐 주세요: ${file}`
-    let to = a.to
-    if (to) {
-      // 치기 바로 전에 다시 본다: 질문이 떠 있는 터미널에 치면 그 질문의 답이 된다
-      const now = (await orca.host.call('agents.list', { workspaceId: ws.id })).agents.find((x) => x.terminalId === to)
-      if (!now) throw bad('그 에이전트가 닫혔어요. 다시 골라 주세요.', 'conflict')
-      if (now.state === 'blocked' || now.state === 'waiting') throw bad('그 에이전트가 답을 기다리고 있어요. 터미널에서 먼저 답해 주세요.', 'conflict')
-      const { accepted } = await orca.host.call('terminal.sendText', { terminalId: to, text: prompt, enter: true })
-      if (!accepted) throw bad(`터미널이 글을 받지 않았어요. 에이전트에게 이 파일을 읽으라고 해 주세요: ${file}`)
-    } else to = (await orca.host.call('agent.launch', { workspaceId: ws.id, agent: 'claude', prompt })).terminalId
-    await markSent(c, sent, to)
+    await markSent(c, sent, await deliver(c, a.to, prompt, file))
   }
   async function stateOf(c: Change | string): Promise<State> {
     if (typeof c === 'string') return { kind: 'none', reason: c }
@@ -147,16 +164,18 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     return { name: me.nickname || me.email }
   })
 
-  async function open() {
+  async function open(tab?: Tab) {
     const c = await need(undefined)
     const ws = await workspaceOf(c.root)
     if (!ws) throw bad('작업 공간을 찾지 못했어요.')
-    // 아직 기록이 없어도 열 파일은 있어야 한다
-    await update(c.root, c.branch, (r) => void (r.openedAt ??= Date.now()))
+    await update(c.root, c.branch, (r) => {
+      r.openedAt ??= Date.now() // 아직 기록이 없어도 열 파일은 있어야 한다
+      if (tab) r.open = { tab, at: Date.now() }
+    })
     await orca.host.call('editor.open', { workspaceId: ws.id, path: relative(ws.path, fileOf(c.root, c.branch)) })
     return { opened: true }
   }
-  handle('change.open', open)
+  handle('change.open', (input) => open(input?.tab))
   orca.commands.register('open', async () => void (await open()))
 
   const act = async (c: Change, a: Act) => {
@@ -205,6 +224,23 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         return alone(c, () => sendFixes(c, a))
       case 'seen':
         return void (await markSeen(c, a.path, a.sig))
+      case 'about':
+        return void (await editAbout(c, a))
+      case 'item':
+        return void (await saveItem(c, a.list, a))
+      case 'drop':
+        return void (await drop(c, a.list, a.id, a.undo))
+      case 'metric': {
+        const saved = await saveMetric(c, a)
+        // 돈이 들거나 운영을 부르는 지표는 저장만 한다: 잴 때마다 사람이 고른다
+        return a.measure && !a.ask ? alone(c, () => measure(c, [saved], a.to)) : undefined
+      }
+      case 'measure':
+        return alone(c, () => measure(c, a.ids, a.to))
+      case 'delegate':
+        return alone(c, () => delegate(c, a.what, a.to))
+      case 'tab':
+        return void (await update(c.root, c.branch, (r) => void (r.open = { tab: a.tab, at: a.at })))
       case 'terminal':
         return void (await orca.host.call('terminal.focus', { terminalId: a.id }))
       case 'share':

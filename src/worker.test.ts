@@ -50,5 +50,18 @@ test('큰 변경에도 답이 JSON 그대로이고 1MiB 를 넘지 않는다', a
   assert.equal(calls.filter(([m]) => m === 'terminal.sendText').length, 1)
   s = await act({ do: 'fixSend', ids })
   assert.deepEqual([s.view.fixes[1].state, s.view.fixes[1].to], ['sent', 't-new'])
+  // 지표: 돈이 드는 것은 저장해도 보내지 않고, 골라서 보낼 때만 간다
+  const sent = () => calls.filter(([m]) => m === 'terminal.sendText' || m === 'agent.launch').length
+  const before = sent()
+  const metric = { do: 'metric', kind: 'ai', name: '판정', how: '한 번', ask: true, set: 'cases.jsonl', measure: true, scores: [{ name: '놓침', unit: '건', better: 'low', target: 0 }] }
+  await assert.rejects(act({ ...metric, set: '' }), /정답 묶음/)
+  s = await act(metric)
+  assert.deepEqual([sent(), s.view.metrics[0].asked], [before, null])
+  s = await act({ do: 'measure', ids: [s.view.metrics[0].id] })
+  assert.deepEqual([sent(), s.view.metrics[0].asked.to], [before + 1, 't-new'])
+  await assert.rejects(act({ do: 'delegate', what: 'issue' }), /이슈를 먼저/)
+  await act({ do: 'about', issue: { ref: 'ABC-1' } })
+  s = await act({ do: 'delegate', what: 'issue' })
+  assert.deepEqual([sent(), s.view.asked.issue.to], [before + 2, 't-new'])
   await assert.rejects(handlers['change.get']({ root: '/etc' }))
 })

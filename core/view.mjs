@@ -5,6 +5,8 @@ import { attach, place } from './match.mjs'
 import { stateOf } from './fix.mjs'
 import { isPending, partSig } from './sync.mjs'
 import { PARTS } from './ops.mjs'
+import { aboutView } from './about.mjs'
+import { codeSig, dueOf, metricView } from './metric.mjs'
 
 /** @returns {Promise<import('../src/protocol').View>} */
 export async function viewOf(change) {
@@ -27,7 +29,10 @@ export async function viewOf(change) {
     const p = theirs && (theirs.points.length || theirs.summary) && !pending ? theirs : mine
     return p?.points.length || p?.summary ? [{ part, label: PARTS[part], summary: p.summary ?? '', points: p.points, pending: shared && pending }] : []
   })
+  const sig = codeSig(change)
+  const metrics = r.metrics.filter((m) => !m.deletedAt).map((m) => metricView(m, sig)).map((m) => ({ ...m, due: dueOf(m) }))
   return {
+    ...aboutView(r, change.branch), metrics, ideas: r.ideas.filter((x) => !x.deletedAt), open: r.open,
     root: change.root, branch: change.branch, base: change.base, repo: change.repo, title: r.title || change.branch, summary: r.summary,
     status: !shared ? 'draft' : r.server.state === 'changeset' ? 'shared' : 'pr', number: r.server?.number ?? 0, state: r.server?.state ?? null,
     server: r.server && { path: `${r.server.path}/prs/${r.server.id}`, projectName: r.server.projectName }, syncedAt: r.remote?.at ?? null,

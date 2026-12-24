@@ -8,7 +8,7 @@ export const sha = (s, n = 16) => createHash('sha1').update(s).digest('hex').sli
 export const EXT = '.proberchange'
 /** 이름을 다듬으면 겹칠 수 있어(a/b · a-b) 해시를 붙인다 */
 export const fileOf = (root, branch) => join(root, '.prober', 'changes', `${branch.replace(/[^\w.-]+/g, '-').slice(0, 60)}-${sha(branch, 6)}${EXT}`)
-const blank = (root, branch) => ({ v: 1, root, branch, title: '', summary: '', notes: [], parts: {}, drafts: [], fixes: [], seen: {}, server: null, remote: null })
+const blank = (root, branch) => ({ v: 1, root, branch, title: '', summary: '', notes: [], parts: {}, drafts: [], fixes: [], seen: {}, about: {}, decisions: [], questions: [], links: [], metrics: [], ideas: [], asked: {}, open: null, server: null, remote: null })
 
 export async function load(root, branch) {
   const text = await readFile(fileOf(root, branch), 'utf8').catch((e) => (e.code === 'ENOENT' ? null : Promise.reject(e)))

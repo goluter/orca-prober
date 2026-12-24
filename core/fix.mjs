@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { fileOf, load, update } from './record.mjs'
 import { HUNK_MAX, aroundOf, attach, linesAt } from './match.mjs'
 import { bad, now } from './ops.mjs'
+import { scopeText } from './about.mjs'
 
 const MAX = 5000
 const said = (v) => {
@@ -70,6 +71,7 @@ export async function writeBrief(change, ids, message) {
   // 앞서 보냈는데 답이 없는 것도 같이 적는다: 에이전트가 두 번 보낸 말을 나중에 한 번에 읽어도 빠지지 않게
   const open = (await attach(change, r.fixes)).filter((f) => ids.includes(f.id) || stateOf(f) === 'sent')
   const fence = (s) => '`'.repeat(Math.max(3, ...[...s.matchAll(/`+/g)].map((m) => m[0].length + 1)))
+  const scope = await scopeText(change)
   const text = `# 고칠 것 ${open.length}개
 
 브랜치 \`${change.branch}\` 의 코드를 사람이 읽고 남긴 말이에요. 하나씩 고치세요.
@@ -78,7 +80,7 @@ export async function writeBrief(change, ids, message) {
 - 고친 코드에 설명이 붙어 있었으면 \`note_why\` 로 지금 코드에 맞게 다시 남기세요.
 - \`answer_fix\` 도구가 없으면 id 마다 결과를 터미널에 적으세요.
 - 적힌 것만 고치고, 커밋과 푸시는 하지 마세요.
-${message ? `\n## 함께 전하는 말\n\n${message}\n` : ''}
+${message ? `\n## 함께 전하는 말\n\n${message}\n` : ''}${scope ? `\n${scope}\n` : ''}
 ${open.map((f) => `## ${f.id} · ${f.path}:${f.start}${f.end > f.start ? `-${f.end}` : ''}${f.side === 'old' ? ' (지운 줄, 옛 줄 번호)' : ''}${f.lost ? ' (지금은 없는 코드)' : ''}
 
 ${fence(f.text)}
@@ -87,7 +89,11 @@ ${fence(f.text)}
 
 ${f.thread.map((t) => `${t.by === 'me' ? '사람' : '에이전트'}: ${t.body}`).join('\n\n')}`).join('\n\n')}
 `
-  const file = briefOf(change)
+  return putBrief(change, text)
+}
+/** 맡기는 일마다 파일이 다르다: 앞서 맡긴 글을 아직 안 읽었는데 덮지 않게 */
+export async function putBrief(change, text, kind = '') {
+  const file = briefOf(change).replace(/\.md$/, `${kind && `.${kind}`}.md`)
   await writeFile(`${file}.tmp`, text)
   await rename(`${file}.tmp`, file)
   return file

@@ -10,6 +10,8 @@ import { editNote, noteWhy, putReview, revertNote, saveDraft, setLine } from '..
 import { findProjects, merge, payload, sync } from '../core/sync.mjs'
 import { viewOf } from '../core/view.mjs'
 import { answerFix, markSeen, markSent, rankAgents, resolveFix, saveFix, writeBrief } from '../core/fix.mjs'
+import { drop, editAbout, issueKey, putOverview, saveItem } from '../core/about.mjs'
+import { markAsked, recordMetric, saveMetric } from '../core/metric.mjs'
 
 const body = Array.from({ length: 40 }, (_, i) => `const v${i} = ${i}`)
 function repo() {
@@ -228,4 +230,71 @@ test('보낼 에이전트: 답을 기다리는 것은 뒤로, 코드를 쓴 세�
   const a = (terminalId: string, state: string, stateStartedAt: number, sessionId?: string) => ({ terminalId, agent: 'claude', title: terminalId, state, stateStartedAt, sessionId })
   const list = [a('old', 'done', 1), a('ask', 'blocked', 9, 's1'), a('new', 'working', 5), a('wrote', 'done', 2, 's2'), { ...a('shell', 'done', 8), agent: null }]
   assert.deepEqual(rankAgents(list, ['s1', 's2']).map((x: any) => x.id), ['wrote', 'new', 'old', 'ask'])
+})
+
+const metric = { kind: 'number', name: '응답 시간', how: '20번 불러 가운데 값', ask: false, scores: [{ name: '', unit: 'ms', better: 'low', target: 300 }] }
+test('지표: 처음 · 지금 · 목표를 견주고, 코드나 방법이 바뀌면 알린다', async () => {
+  const { put, change } = repo()
+  put(changed)
+  const id = await saveMetric(await change(), metric)
+  const one = async () => (await viewOf(await change())).metrics[0] as any
+  assert.deepEqual([(await one()).due, (await one()).baseMissing], ['아직 안 쟀어요', 'none'])
+  await markAsked(await change(), [id], 't1')
+  assert.deepEqual((await one()).asked.sides, ['base', 'now'])
+  await recordMetric(await change(), { id, side: 'base', values: { v: { value: 820 } } })
+  assert.deepEqual((await one()).asked.sides, ['now'])
+  await recordMetric(await change(), { id, values: { v: { value: 310 } } })
+  let m = await one()
+  assert.deepEqual([m.asked, m.scores[0].base.value, m.scores[0].now.value, m.scores[0].gap, m.scores[0].worse, m.due], [null, 820, 310, 10, false, '목표에 못 미침'])
+  put([...changed, 'const more = 1'])
+  assert.equal((await one()).due, '코드가 바뀜')
+  // 다른 곳에서 잰 값은 앞의 처음 값과 견주지 않는다
+  await recordMetric(await change(), { id, env: 'CI', values: { v: { value: 200 } } })
+  m = await one()
+  assert.deepEqual([m.scores[0].base, m.baseMissing, m.runs[0].cut], [null, 'redo', false])
+  assert.equal(m.runs[1].cut, true) // 선은 견줄 수 없는 옛 값 위에
+  await saveMetric(await change(), { ...metric, id, how: '새 방법' })
+  assert.equal((await one()).due, '재는 방법이 바뀜')
+  await recordMetric(await change(), { id, failed: '서버가 안 켜져요' })
+  assert.deepEqual([(await one()).failed.text, (await one()).scores[0].now.value], ['서버가 안 켜져요', 200])
+  await assert.rejects(recordMetric(await change(), { id, values: {} }), /values.v/)
+})
+
+test('AI 정확도: 정답 묶음이나 채점 수가 다르면 견주지 않고, 돈이 드는 지표는 맡긴 때만 적는다', async () => {
+  const { put, change } = repo()
+  put(changed)
+  const c = await change()
+  const id = await saveMetric(c, { kind: 'ai', name: '판정', how: '전부 한 번', ask: true, set: 'cases.jsonl', scores: [{ name: '놓침', unit: '건', better: 'low', target: 0 }, { name: '잘못 잡음', unit: '%', better: 'low', target: 10 }] })
+  const one = async () => (await viewOf(await change())).metrics[0] as any
+  const [miss, over] = (await one()).scores.map((s: any) => s.key)
+  const run = async (version: string, a: number, b: number, more = {}) => (await markAsked(c, [id], 't1'), recordMetric(c, { id, version, total: 100, graded: 90, setHash: 'x', values: { [miss]: { value: a, of: 60 }, [over]: { value: b, of: 30 } }, ...more }))
+  await assert.rejects(recordMetric(c, { id, values: {} }), /사람이 Orca 에서/)
+  await run('v1', 2, 6)
+  await run('v2', 1, 3, { wrong: [{ score: miss, case: '12' }] })
+  let m = await one()
+  assert.deepEqual([m.scores[0].base.value, m.scores[0].gap, m.scores[1].gap, m.runs[0].wrong.length], [2, 1, 0, 1])
+  await run('v3', 0, 3, { graded: 80 })
+  m = await one()
+  assert.deepEqual([m.scores[0].base, m.runs[0].cut, m.runs[1].cut, m.runs[1].wrong], [null, false, true, undefined])
+  await assert.rejects(run('v4', 0, 3, { graded: 101 }), /graded/)
+})
+
+test('개요: 사람이 고친 칸과 삭제한 항목은 에이전트가 되살리지 못하고, Prober 로 가지 않는다', async () => {
+  const { put, change } = repo()
+  put(changed)
+  const c = await change()
+  await editAbout(c, { doing: '사람의 글' })
+  const input = { summary: '요약이에요', doing: '에이전트의 글', decisions: [{ text: '비밀 결정' }], questions: [{ text: '어떻게 할까요?' }], links: [{ url: 'https://example.com/a' }] }
+  assert.ok((await putOverview(c, input) as any).kept)
+  let v = (await viewOf(c)) as any
+  assert.deepEqual([v.about.summary, v.about.doing, v.decisions.length], ['요약이에요', '사람의 글', 1])
+  await drop(c, 'decisions', v.decisions[0].id)
+  await saveItem(c, 'questions', { id: v.questions[0].id, answer: '이렇게요' })
+  await putOverview(c, input)
+  v = await viewOf(c)
+  assert.deepEqual([v.decisions.length, v.questions.length, v.questions[0].answer, v.links.length], [0, 1, '이렇게요', 1])
+  await assert.rejects(saveItem(c, 'links', { url: 'javascript:alert(1)' }), /http/)
+  const out = JSON.stringify(await payload(c, await load(c.root, c.branch), true))
+  assert.ok(!out.includes('비밀 결정') && !out.includes('요약이에요') && !out.includes('example.com'))
+  assert.deepEqual(['ABC-123-x', 'feat/AB-1', 'feat/x', 'sha-256', 'xSW-1'].map(issueKey), ['ABC-123', 'AB-1', null, null, null])
 })

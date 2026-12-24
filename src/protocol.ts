@@ -17,6 +17,24 @@ export type View = {
   root: string; branch: string; base: string; repo: string | null; title: string; summary: string
   status: 'draft' | 'shared' | 'pr'; number: number; state: string | null; server: { path: string; projectName?: string } | null; syncedAt: number | null
   files: FileRow[]; notes: Note[]; parts: Part[]; drafts: Draft[]; fixes: Fix[]; counts: { notes: number; missing: number; local: number; pending: number; open: number }
+  about: { summary: string; doing: string; dont: string; issue: { ref: string; url: string; title: string; found?: boolean } | null }
+  decisions: { id: string; text: string; why: string; by: 'me' | 'agent'; at: string }[]
+  questions: { id: string; text: string; answer: string; by: 'me' | 'agent'; at: string }[]
+  links: { id: string; url: string; title: string; note: string }[]
+  metrics: Metric[]; ideas: (MetricInput & { id: string; why: string })[]; asked: { issue?: Asked; metrics?: Asked; noIdeas?: string }; open: { tab: Tab; at: number } | null
+}
+export type Tab = 'overview' | 'parts' | 'code' | 'metric'
+export type Asked = { at: string; to: string }
+export type ScoreInput = { key?: string; name: string; means?: string; unit: string; better: 'low' | 'high'; target: number | string | null }
+export type MetricInput = { kind: 'number' | 'ai'; name: string; how: string; ask: boolean; set?: string; find?: string; scores: ScoreInput[] }
+export type Value = { value: number; of?: number }
+export type Score = { key: string; name: string; means: string; unit: string; better: 'low' | 'high'; target: number | null; base: Value | null; now: Value | null; gap: number | null; worse: boolean }
+export type Run = { id: string; side: 'now' | 'base'; values: Record<string, Value>; env: string; set?: string; total?: number | null; graded?: number | null; version: string; model: string; note: string; prompt: string; result: string; at: string; cut: boolean; wrong?: { score: string; case: string; expected: string; got: string; why: string; link?: string }[] }
+export type Metric = {
+  id: string; kind: 'number' | 'ai'; name: string; how: string; set?: string; find?: string; ask: boolean; scores: Score[]; runs: Run[]
+  asked: (Asked & { sides: ('now' | 'base')[] }) | null; failed: { text: string; at: string } | null; stale: boolean; redo: boolean; baseMissing: 'none' | 'redo' | null; measuredAt: string | null
+  /** 지금 잴 까닭 */
+  due: string | null
 }
 export type Fix = { id: string; path: string; side: 'new' | 'old'; start: number; end: number; text: string; state: 'unsent' | 'sent' | 'answered' | 'resolved'; stale?: boolean; lost?: boolean; to?: string; thread: { by: 'me' | 'agent'; body: string; at: string; sentAt?: string; fixed?: boolean }[] }
 /** 이 작업 공간에 떠 있는 에이전트. 앞에 있을수록 보내기에 알맞다 */
@@ -42,6 +60,15 @@ export type Act = At &
     | { do: 'fixSend'; ids: string[]; to?: string; message?: string }
     | { do: 'seen'; path: string; sig: string | null }
     | { do: 'terminal'; id: string }
+    | { do: 'about'; summary?: string; doing?: string; dont?: string; issue?: { ref: string; title?: string; url?: string } | null }
+    | { do: 'item'; list: 'decisions' | 'questions' | 'links'; id?: string; text?: string; why?: string; answer?: string; url?: string; title?: string; note?: string }
+    | { do: 'drop'; list: 'decisions' | 'questions' | 'links' | 'metrics' | 'ideas'; id: string; undo?: boolean }
+    /** measure 면 저장하고 바로 재 달라고 보낸다 */
+    | ({ do: 'metric'; id?: string; idea?: string; measure?: boolean; to?: string } & MetricInput)
+    | { do: 'measure'; ids: string[]; to?: string }
+    /** 이슈를 읽고 개요를 채우거나, 지표를 추천해 달라고 한다 */
+    | { do: 'delegate'; what: 'issue' | 'metrics'; to?: string }
+    | { do: 'tab'; tab: Tab; at: number }
     | { do: 'share'; project: Project }
     | { do: 'publish' }
     | { do: 'send' }
@@ -54,7 +81,7 @@ declare module 'orca' {
     'change.file': { input: At & { path: string }; output: { hunks: Hunk[] } }
     'change.act': { input: Act; output: State }
     'change.projects': { input: At; output: { first: boolean; projects: Project[] } }
-    'change.open': { output: { opened: boolean } }
+    'change.open': { input: { tab?: Tab }; output: { opened: boolean } }
     'account.connect': { input: { token: string }; output: { name: string } }
   }
   interface PluginPanelEvents {

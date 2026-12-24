@@ -1,6 +1,7 @@
 // 사이드바: 지금 브랜치의 상태, 이유 없는 코드, 새 댓글, 파트별 리뷰. 코드는 전용 화면에서 본다.
 import { atom, Badge, Button, Callout, Card, Code, Collapsible, EmptyState, Heading, Input, List, ListItem, Link, plugin, read, RelativeTime, Row, Select, set, shell, Spinner, Stack, Text, Textarea, type PanelContext } from 'orca'
-import type { Act, Note, Project, State, View } from './protocol'
+import type { Act, Note, Project, State, Tab, View } from './protocol'
+import { amount, metricSay, scoreSay } from './say'
 
 const state = atom<State | null>(null)
 const failed = atom<string | null>(null)
@@ -35,7 +36,8 @@ async function run(name: string, f: () => Promise<unknown>) {
   }
 }
 const act = (name: string, a: Act) => run(name, async () => (set(state, await plugin.request('change.act', a, { timeoutMs: 120_000 })), set(open, null)))
-const show = () => run('open', () => plugin.request('change.open'))
+const show = () => run('open', () => plugin.request('change.open', {}))
+const showTab = (tab: Tab) => run('open', () => plugin.request('change.open', { tab }))
 const share = () =>
   run('share', async () => {
     const s = read(state)
@@ -116,6 +118,21 @@ const write = (n: Note) => {
   set(open, n.key)
 }
 
+/** 여러 개를 늘어놓지 않고 맨 앞의 하나만. 에이전트가 기다리는 것부터 */
+function nextOf(view: View): { say: string; go: string; tab: Tab; rest: string } | null {
+  const answered = view.fixes.filter((f) => f.state === 'answered').length, unsent = view.fixes.filter((f) => f.state === 'unsent').length
+  const asked = view.questions.filter((q) => !q.answer).length, due = view.metrics.filter((m) => m.due && m.due !== '목표에 못 미침').length
+  const all: [number, string, string, string, Tab][] = [
+    [answered, `에이전트의 답 ${answered}개를 봐 주세요`, '답 보기', `답 ${answered}개`, 'code'],
+    [asked, `질문 ${asked}개에 답해 주세요`, '질문 보기', `질문 ${asked}개`, 'overview'],
+    [unsent, `고칠 것 ${unsent}개를 보내 주세요`, '보내러 가기', `안 보낸 고칠 것 ${unsent}개`, 'code'],
+    [due, `지표 ${due}개를 재 주세요`, '지표 보기', `안 잰 지표 ${due}개`, 'metric'],
+    [view.counts.missing, `이유 없는 코드가 ${view.counts.missing}곳 있어요`, '코드 보기', `이유 없는 코드 ${view.counts.missing}곳`, 'code']
+  ]
+  const [first, ...rest] = all.filter(([n]) => n > 0)
+  return first ? { say: first[1], go: first[2], tab: first[4], rest: rest.map((x) => x[3]).join(', ') } : null
+}
+
 export default function Panel() {
   const s = read(state)
   const error = read(failed)
@@ -126,7 +143,7 @@ export default function Panel() {
   const missing = view.notes.filter((n) => n.missing)
   const notes = view.notes.filter((n) => !n.missing && !n.lost)
   const answered = view.fixes.filter((f) => f.state === 'answered')
-  const unsent = view.fixes.filter((f) => f.state === 'unsent').length
+  const next = nextOf(view)
   const talk = view.notes.flatMap((n) => n.comments.filter((c) => !c.resolved && c.by !== 'me').map((c) => ({ ...c, note: n })))
   const status = view.status === 'draft' ? <Badge tone="warning">초안</Badge> : view.status === 'shared' ? <Badge tone="success">팀에 공유됨</Badge> : <Badge tone="accent">PR #{view.number}</Badge>
   return (
@@ -135,8 +152,13 @@ export default function Panel() {
         <Row justify="between"><Heading>{view.title}</Heading>{status}</Row>
         <Text muted size="xs">{view.branch} → {view.base}</Text>
       </Stack>
+      {next && (
+        <Card title={next.say} description={next.rest ? `그다음: ${next.rest}` : undefined}>
+          <Button size="sm" disabled={!!busy} onPress={() => showTab(next.tab)}>{next.go}</Button>
+        </Card>
+      )}
       <Row gap="xs" wrap>
-        <Button size="sm" disabled={!view.files.length || !!busy} onPress={show}>코드와 함께 보기</Button>
+        <Button size="sm" variant={next ? 'outline' : undefined} disabled={!!busy} onPress={show}>코드와 함께 보기</Button>
         {view.server ? (
           <Button size="sm" variant="outline" onPress={() => shell.openExternal(s.console + view.server!.path)}>Prober 에서 열기</Button>
         ) : view.branch !== view.base && (
@@ -167,7 +189,22 @@ export default function Panel() {
           </List>
         </Stack>
       )}
-      {unsent > 0 && <Row justify="between"><Text size="sm">아직 보내지 않은 고칠 것 {unsent}개</Text><Button size="sm" variant="outline" onPress={show}>보러 가기</Button></Row>}
+      {view.metrics.length > 0 && (
+        <Stack gap="xs">
+          <Heading level={3}>지표 {view.metrics.length}</Heading>
+          <List label="지표">
+            {view.metrics.flatMap((m) => m.scores.map((x) => <ListItem key={`${m.id}${x.key}`} title={`${m.kind === 'ai' ? `${m.name} · ${x.name}` : m.name} ${x.now ? amount(x, x.now) : ''}`} description={(metricSay(m) ?? scoreSay(x))[0]} onPress={() => showTab('metric')} />))}
+          </List>
+        </Stack>
+      )}
+      {(view.about.doing || view.about.dont) && (
+        <Collapsible title="할 것과 안 할 것" description="에이전트에게 맡길 때 같이 전해요">
+          <Stack gap="sm">
+            {view.about.doing && <Text size="sm">할 것: {view.about.doing}</Text>}
+            {view.about.dont && <Text size="sm">안 할 것: {view.about.dont}</Text>}
+          </Stack>
+        </Collapsible>
+      )}
       {talk.length > 0 && (
         <Stack gap="xs">
           <Heading level={3}>새 댓글 {talk.length}</Heading>
