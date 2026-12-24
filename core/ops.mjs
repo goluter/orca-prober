@@ -1,7 +1,7 @@
 // 기록에 쓰는 동작. 에이전트(MCP)와 사람(화면)이 같은 함수를 지난다.
 import { randomUUID } from 'node:crypto'
 import { newKey, sha, update } from './record.mjs'
-import { HUNK_MAX, place, textOf } from './match.mjs'
+import { HUNK_MAX, linesAt, place } from './match.mjs'
 
 export const PARTS = { spec: '스펙', screen: '화면', api: 'API · 작업', domain: '도메인', data: '데이터', external: '외부 연동', deploy: '배포 · 운영', rules: '규칙 · 컨벤션' }
 export const now = () => new Date().toISOString()
@@ -23,7 +23,7 @@ const partOf = (p) => {
 export const keep = (n, by) => ({ ...content(n), by: by ?? n.by, at: n.editedAt ?? n.at })
 
 /** 에이전트가 남긴 이유. 사람이 고친 설명은 덮지 않는다. */
-export async function noteWhy(change, list) {
+export async function noteWhy(change, list, session) {
   if (!Array.isArray(list) || !list.length || list.length > 100) throw bad('notes 는 1~100개예요.')
   const ready = []
   for (const x of list) {
@@ -32,7 +32,7 @@ export async function noteWhy(change, list) {
     const side = x.side === 'old' ? 'old' : 'new'
     const start = x.startLine, end = x.endLine ?? x.startLine
     if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start) throw bad(`${x.path}: startLine · endLine 을 확인하세요.`)
-    const lines = side === 'new' ? ((await textOf(change.root, x.path)) ?? []).slice(start - 1, end) : file.hunks.flatMap((h) => h.lines).filter((l) => l.t === '-' && l.o >= start && l.o <= end).map((l) => l.s)
+    const lines = await linesAt(change, file, side, start, end)
     if (!lines.some((s) => s.trim())) throw bad(`${x.path}:${start}-${end}: 그 자리에 코드가 없어요.`)
     const w = written(x)
     if (!w.what) throw bad(`${x.path}:${start}: what 이 비었어요.`)
@@ -58,7 +58,7 @@ export async function noteWhy(change, list) {
       const prev = over.find((p) => !p.editedAt && p.start === n.start) ?? over.find((p) => !p.editedAt && p.start >= n.start && p.end <= n.end)
       const key = prev?.key ?? newKey()
       const i = r.notes.findIndex((p) => p.key === key)
-      const next = { ...(i >= 0 ? r.notes[i] : {}), key, ...n, by: 'agent', at: now() }
+      const next = { ...(i >= 0 ? r.notes[i] : {}), key, ...n, by: 'agent', at: now(), session }
       if (i >= 0) r.notes[i] = next
       else r.notes.push(next)
       if (prev) Object.assign(prev, next)

@@ -1,5 +1,6 @@
 // 바뀐 코드 읽기: 갈라진 지점부터 지금 파일까지(커밋 안 한 것 포함)의 diff 를 조각으로 나눈다.
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { appendFile, lstat, mkdir, readFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 
@@ -106,6 +107,8 @@ export async function changeOf(root) {
   if (!c) return null
   const diff = await git(root, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', '-M', '-U3', c.baseSha, '--'])
   const files = [...parseDiff(diff), ...(await untracked(root))].filter((f) => !f.path.startsWith('.prober/changes/')).sort((a, b) => (a.path < b.path ? -1 : 1))
+  // 내용이 같으면 같은 값: 위에 줄이 늘거나 커밋해도 「확인함」 이 풀리지 않는다
+  for (const f of files) f.sig = createHash('sha1').update(JSON.stringify([f.previousPath, f.deleted, f.hunks.map((h) => h.lines.flatMap((l) => (l.t === ' ' ? [] : [l.t + l.s])))])).digest('hex').slice(0, 16)
   return { ...c, files }
 }
 

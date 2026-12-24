@@ -9,6 +9,7 @@ import { load } from '../core/record.mjs'
 import { editNote, noteWhy, putReview, revertNote, saveDraft, setLine } from '../core/ops.mjs'
 import { findProjects, merge, payload, sync } from '../core/sync.mjs'
 import { viewOf } from '../core/view.mjs'
+import { answerFix, markSeen, markSent, rankAgents, resolveFix, saveFix, writeBrief } from '../core/fix.mjs'
 
 const body = Array.from({ length: 40 }, (_, i) => `const v${i} = ${i}`)
 function repo() {
@@ -159,4 +160,72 @@ test('처음 쓰는 저장소면 올릴 수 있는 프로젝트를 전부 주고
     { teamId: 't1', projectId: 'p1', projectName: 'shop', teamName: '에이크미', path: '/o/acme/projects/shop' },
     { teamId: 't2', projectId: 'p2', projectName: 'lab', teamName: '다른 팀', path: '/o/t2/projects/p2' },
   ] })
+})
+
+test('고칠 것: 남기기 → 보내기 → 답 → 다시 요청 → 해결, 코드를 고쳐도 따라간다', async () => {
+  const { put, change } = repo()
+  put(changed)
+  const c = await change()
+  const one = async () => (await viewOf(await change())).fixes[0] as any
+  const id = await saveFix(c, { path: 'a.ts', side: 'new', start: 6, end: 7, body: '이름을 바꿔 주세요' })
+  // 바뀌지 않은 줄에도 남길 수 있다
+  await saveFix(c, { path: 'a.ts', side: 'new', start: 1, end: 1, body: '지울 말' })
+  await saveFix(c, { id: (await viewOf(c)).fixes[1].id, body: '' })
+  assert.equal((await viewOf(c)).fixes.length, 1)
+  await assert.rejects(answerFix(c, { id, fixed: true, text: '먼저' }), /기다리는/)
+  const file = await writeBrief(c, [id], '테스트도요')
+  const brief = readFileSync(file, 'utf8')
+  for (const part of [id, 'a.ts:6-7', 'const added = true', '이름을 바꿔 주세요', '테스트도요']) assert.ok(brief.includes(part), part)
+  // 보내는 사이 고친 말은 안 보낸 채로 남는다
+  await markSent(c, [{ id, body: '옛말' }], 't1')
+  assert.equal((await one()).state, 'unsent')
+  await markSent(c, [{ id, body: '이름을 바꿔 주세요' }], 't1')
+  assert.equal((await one()).state, 'sent')
+  await assert.rejects(saveFix(c, { id, body: '바꾸기' }), /이미 보냈어요/)
+  put(['// 위에 한 줄', ...changed.map((l) => (l.includes('added') ? 'const isAdded = true' : l))])
+  await answerFix(await change(), { id, fixed: true, text: '바꿨어요' })
+  let f = await one()
+  assert.deepEqual([f.state, f.start, f.end, f.thread.at(-1).fixed], ['answered', 7, 8, true])
+  await saveFix(c, { id, body: '한 번 더' })
+  f = await one()
+  assert.deepEqual([f.state, f.thread.length], ['unsent', 3])
+  await resolveFix(c, id, true)
+  assert.equal((await one()).state, 'resolved')
+  // Prober 로는 가지 않는다
+  assert.ok(!JSON.stringify(await payload(c, await load(c.root, c.branch), true)).includes('한 번 더'))
+})
+
+test('고칠 것을 남긴 바로 그 줄이 고쳐져도 답은 그 자리에 붙는다', async () => {
+  const { put, change } = repo()
+  put(changed)
+  const id = await saveFix(await change(), { path: 'a.ts', side: 'new', start: 6, end: 6, body: '바꿔 주세요' })
+  const at = async (lines: string[]) => (put(lines), (await viewOf(await change())).fixes.map((f: any) => (f.lost ? 'lost' : [f.id === id, f.start, f.end]))[0])
+  const swap = (...to: string[]) => changed.flatMap((l) => (l.includes('added') ? to : [l]))
+  assert.deepEqual(await at(['// 위', ...swap('let done = 0')]), [true, 7, 7])
+  assert.deepEqual(await at(swap('if (a) {', '  b()', '}')), [true, 6, 8])
+  assert.equal(await at(swap()), 'lost')
+})
+
+test('확인한 파일은 커밋하거나 다른 파일을 고쳐도 그대로, 그 파일을 고치면 풀린다', async () => {
+  const { git, put, change } = repo()
+  put(changed)
+  put(['x'], 'b.ts')
+  const seen = async () => (await viewOf(await change())).files.find((f: any) => f.path === 'a.ts')?.seen
+  const sig = (await change()).files.find((f: any) => f.path === 'a.ts').sig
+  await markSeen(await change(), 'a.ts', sig)
+  assert.equal(await seen(), 'yes')
+  put(['y'], 'b.ts')
+  git('add', '.')
+  git('commit', '-qm', 'two')
+  assert.equal(await seen(), 'yes')
+  put([...changed, 'const z = 1'])
+  assert.equal(await seen(), 'changed')
+  await markSeen(await change(), 'a.ts', null)
+  assert.equal(await seen(), undefined)
+})
+
+test('보낼 에이전트: 답을 기다리는 것은 뒤로, 코드를 쓴 세션이 먼저, 그다음 최근 것', () => {
+  const a = (terminalId: string, state: string, stateStartedAt: number, sessionId?: string) => ({ terminalId, agent: 'claude', title: terminalId, state, stateStartedAt, sessionId })
+  const list = [a('old', 'done', 1), a('ask', 'blocked', 9, 's1'), a('new', 'working', 5), a('wrote', 'done', 2, 's2'), { ...a('shell', 'done', 8), agent: null }]
+  assert.deepEqual(rankAgents(list, ['s1', 's2']).map((x: any) => x.id), ['wrote', 'new', 'old', 'ask'])
 })

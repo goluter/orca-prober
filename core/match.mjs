@@ -35,6 +35,24 @@ export function locate(lines, anchor, near) {
   return best && best.score > 0.5 ? { at: best.i, len: Math.min(anchor.length, lines.length - best.i), stale: true } : null
 }
 
+/** 고칠 것은 바로 그 줄이 고쳐진다. 그 줄이 달라졌으면 앞뒤 줄(`around`) 사이를 본다 */
+function between(lines, anchor, near, { before, after }) {
+  const spot = locate(lines, anchor, near)
+  if (spot && !spot.stale) return spot
+  const wide = locate(lines, [...before, ...anchor, ...after], near - before.length)
+  if (!wide) return spot
+  const len = wide.len - before.length - after.length
+  return len > 0 ? { at: wide.at + before.length, len, stale: true } : null
+}
+/** 앞뒤 세 줄. 빈 줄로 시작하거나 끝나지 않게 */
+export async function aroundOf(change, path, start, end) {
+  const lines = (await textOf(change.root, path)) ?? []
+  const before = lines.slice(Math.max(0, start - 4), start - 1), after = lines.slice(end, end + 3)
+  while (before.length && !before[0].trim()) before.shift()
+  while (after.length && !after.at(-1).trim()) after.pop()
+  return { before, after }
+}
+
 export async function textOf(root, path) {
   const at = resolve(root, path)
   if (!at.startsWith(resolve(root) + sep)) return null
@@ -67,8 +85,12 @@ export function lumps(hunk) {
 const touches = (hunk, n) =>
   hunk.lines.some((l) => l.t === (n.side === 'old' ? '-' : '+') && (n.side === 'old' ? l.o : l.n) >= n.start && (n.side === 'old' ? l.o : l.n) <= n.end)
 
-/** 지금 코드에 맞춘 설명 목록 + 이유 없는 조각. 기록은 바꾸지 않는다. */
-export async function place(change, notes) {
+/** 고른 줄의 글. 새 쪽은 지금 파일에서, 옛 쪽은 지운 줄에서 */
+export const linesAt = async (change, file, side, start, end) =>
+  side === 'new' ? ((await textOf(change.root, file.path)) ?? []).slice(start - 1, end) : file.hunks.flatMap((h) => h.lines).filter((l) => l.t === '-' && l.o >= start && l.o <= end).map((l) => l.s)
+
+/** 적어 둔 코드 글로 지금 자리를 찾는다. 설명과 고칠 것이 같이 쓴다. 기록은 바꾸지 않는다. */
+export async function attach(change, notes) {
   const placed = []
   for (const note of notes) {
     if (note.hidden) continue
@@ -82,7 +104,7 @@ export async function place(change, notes) {
       if (spot) text = old.slice(spot.at, spot.at + spot.len).map((l) => l.s), (spot = { ...spot, start: old[spot.at].o })
     } else if (file) {
       const lines = (await textOf(change.root, path)) ?? []
-      spot = locate(lines, anchor, note.start - 1)
+      spot = note.around ? between(lines, anchor, note.start - 1, note.around) : locate(lines, anchor, note.start - 1)
       if (spot) text = lines.slice(spot.at, spot.at + spot.len), (spot = { ...spot, start: spot.at + 1 })
     }
     if (!spot) {
@@ -96,6 +118,12 @@ export async function place(change, notes) {
     })
     placed.push({ ...note, path, start: spot.start, end: spot.start + text.length - 1, text: text.join('\n'), lineNotes, stale: spot.stale })
   }
+  return placed
+}
+
+/** 지금 코드에 맞춘 설명 목록 + 이유 없는 조각. */
+export async function place(change, notes) {
+  const placed = await attach(change, notes)
   const missing = []
   for (const f of change.files) {
     if (f.generated) continue

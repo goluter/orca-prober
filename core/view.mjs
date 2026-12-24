@@ -1,7 +1,8 @@
 // 화면에 줄 모양. 사이드바는 코드 없이(light), 전용 화면은 파일 하나씩 코드를 따로 받는다.
 import { changeOf } from './git.mjs'
 import { load } from './record.mjs'
-import { place } from './match.mjs'
+import { attach, place } from './match.mjs'
+import { stateOf } from './fix.mjs'
 import { isPending, partSig } from './sync.mjs'
 import { PARTS } from './ops.mjs'
 
@@ -9,6 +10,7 @@ import { PARTS } from './ops.mjs'
 export async function viewOf(change) {
   const r = await load(change.root, change.branch)
   const { placed, missing } = await place(change, r.notes)
+  const fixes = (await attach(change, r.fixes)).map(({ text, around, ...f }) => ({ ...f, text: text.slice(0, 400), state: stateOf(f) }))
   const comments = r.remote?.comments ?? []
   const talk = (id) => (id ? comments.filter((c) => c.targetId === id) : [])
   const drafts = (key) => r.drafts.filter((d) => d.noteKey === key)
@@ -29,8 +31,8 @@ export async function viewOf(change) {
     root: change.root, branch: change.branch, base: change.base, repo: change.repo, title: r.title || change.branch, summary: r.summary,
     status: !shared ? 'draft' : r.server.state === 'changeset' ? 'shared' : 'pr', number: r.server?.number ?? 0, state: r.server?.state ?? null,
     server: r.server && { path: `${r.server.path}/prs/${r.server.id}`, projectName: r.server.projectName }, syncedAt: r.remote?.at ?? null,
-    files: change.files.map(({ hunks, ...f }) => ({ ...f, hunks: hunks.length })),
-    notes, parts, drafts: r.drafts,
+    files: change.files.map(({ hunks, ...f }) => ({ ...f, hunks: hunks.length, ...(r.seen[f.path] && { seen: r.seen[f.path] === f.sig ? 'yes' : 'changed' }) })),
+    notes, parts, drafts: r.drafts, fixes,
     counts: { notes: notes.filter((n) => !n.missing && !n.lost).length, missing: missing.length, local: missing.filter((m) => change.files.some((f) => f.untracked && f.path === m.path) && !placed.some((n) => n.path === m.path && !n.lost)).length, pending: shared ? notes.filter((n) => n.pending && !n.lost).length + parts.filter((p) => p.pending).length : 0, open: comments.filter((c) => !c.resolved && c.by !== 'me').length }
   }
 }

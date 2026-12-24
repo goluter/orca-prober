@@ -125,6 +125,8 @@ export default function Panel() {
   const busy = read(working)
   const missing = view.notes.filter((n) => n.missing)
   const notes = view.notes.filter((n) => !n.missing && !n.lost)
+  const answered = view.fixes.filter((f) => f.state === 'answered')
+  const unsent = view.fixes.filter((f) => f.state === 'unsent').length
   const talk = view.notes.flatMap((n) => n.comments.filter((c) => !c.resolved && c.by !== 'me').map((c) => ({ ...c, note: n })))
   const status = view.status === 'draft' ? <Badge tone="warning">초안</Badge> : view.status === 'shared' ? <Badge tone="success">팀에 공유됨</Badge> : <Badge tone="accent">PR #{view.number}</Badge>
   return (
@@ -157,6 +159,15 @@ export default function Panel() {
       {read(open) === 'share' && <Share view={view} />}
       {!view.files.length && <EmptyState icon="code" title="바뀐 코드가 없어요" description={`${view.base} 와 다른 코드가 생기면 여기에 설명이 모여요.`} />}
       {view.status === 'pr' && <Text size="sm" muted>PR 이 생겨서 번호가 붙었어요. 설명과 댓글은 그대로 있어요.</Text>}
+      {answered.length > 0 && (
+        <Stack gap="xs">
+          <Heading level={3}>에이전트의 답 {answered.length}</Heading>
+          <List label="에이전트의 답">
+            {answered.slice(0, 20).map((f) => <ListItem key={f.id} title={`${f.thread.at(-1)!.fixed ? '고침' : '고치지 않음'} · ${f.path.split('/').at(-1)}`} description={f.thread.at(-1)!.body.slice(0, 200)} onPress={show} />)}
+          </List>
+        </Stack>
+      )}
+      {unsent > 0 && <Row justify="between"><Text size="sm">아직 보내지 않은 고칠 것 {unsent}개</Text><Button size="sm" variant="outline" onPress={show}>보러 가기</Button></Row>}
       {talk.length > 0 && (
         <Stack gap="xs">
           <Heading level={3}>새 댓글 {talk.length}</Heading>
