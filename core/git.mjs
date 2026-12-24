@@ -21,15 +21,27 @@ export const repoOf = (url) => /[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url)
 /** 견줄 브랜치: 후보 가운데 갈라진 뒤 커밋이 가장 적은 것. 같으면 앞의 것(origin/HEAD) */
 async function baseOf(root) {
   const head = (await line(root, ['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'])) || null
-  let best = null
-  for (const ref of new Set([head, 'origin/main', 'origin/master', 'origin/develop', 'main', 'master', 'develop'])) {
-    if (!ref || !(await line(root, ['rev-parse', '-q', '--verify', `${ref}^{commit}`]))) continue
-    const sha = await line(root, ['merge-base', ref, 'HEAD'])
-    if (!sha) continue
-    const ahead = Number(await line(root, ['rev-list', '--count', `${sha}..HEAD`]))
-    if (!best || ahead < best.ahead) best = { name: ref.replace(/^origin\//, ''), sha, ahead }
+  const fork = async (ref, at = ref) => {
+    const sha = await line(root, ['merge-base', at, 'HEAD'])
+    return sha && { ref, sha, ahead: Number(await line(root, ['rev-list', '--count', `${sha}..HEAD`])) }
   }
-  return best
+  const refs = [...new Set([head, 'origin/main', 'origin/master', 'origin/develop', 'main', 'master', 'develop'])].filter(Boolean)
+  const left = (await Promise.all(refs.map((ref) => fork(ref)))).filter(Boolean)
+  // merge-base 만 보면 이미 머지된 브랜치(main 으로 갈 PR 을 develop 에 먼저 올린 것)는 바뀐 것이 0이 된다.
+  // 가까운 것부터 보고, 머지돼서 가까운 것이면 본줄기에서 머지된 자리 앞으로 물려 다시 줄을 세운다
+  // ponytail: fast-forward 로 합친 브랜치는 막 만든 브랜치와 구별되지 않아 여전히 0이다. 머지를 20번 넘게 했으면 거기서 멈춘다
+  for (let i = 0; left.length; i++) {
+    const x = left.sort((a, b) => a.ahead - b.ahead).shift()
+    const range = `${x.sha}..${x.ref}`
+    const [after, trunk] = await Promise.all([line(root, ['rev-list', '--ancestry-path', range]), line(root, ['rev-list', '--first-parent', range])])
+    const inside = new Set(after.split('\n'))
+    const landed = trunk.split('\n').findLast((c) => c && inside.has(c))
+    const before = landed && (await line(root, ['rev-parse', `${landed}^1`]))
+    if (!before || before === x.sha || i >= 20) return { name: x.ref.replace(/^origin\//, ''), sha: x.sha }
+    const back = await fork(x.ref, before)
+    if (back) left.push(back)
+  }
+  return null
 }
 
 export async function checkout(root) {
